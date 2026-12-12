@@ -82,6 +82,11 @@ export const MSG = {
   VoiceAssistantConfigurationRequest: 121, VoiceAssistantConfigurationResponse: 122, VoiceAssistantSetConfiguration: 123,
   SubscribeBluetoothLEAdvertisementsRequest: 66, SubscribeBluetoothConnectionsFreeRequest: 80, BluetoothConnectionsFreeResponse: 81,
   UnsubscribeBluetoothLEAdvertisementsRequest: 87, BluetoothLERawAdvertisementsResponse: 93,
+  BluetoothDeviceRequest: 68, BluetoothDeviceConnectionResponse: 69, BluetoothGATTGetServicesRequest: 70, BluetoothGATTGetServicesResponse: 71,
+  BluetoothGATTGetServicesDoneResponse: 72, BluetoothGATTReadRequest: 73, BluetoothGATTReadResponse: 74, BluetoothGATTWriteRequest: 75,
+  BluetoothGATTReadDescriptorRequest: 76, BluetoothGATTWriteDescriptorRequest: 77, BluetoothGATTNotifyRequest: 78, BluetoothGATTNotifyDataResponse: 79,
+  BluetoothGATTErrorResponse: 82, BluetoothGATTWriteResponse: 83, BluetoothGATTNotifyResponse: 84, BluetoothDevicePairingResponse: 85,
+  BluetoothDeviceUnpairingResponse: 86, BluetoothDeviceClearCacheResponse: 88,
 };
 export const VOICE_EVENT = { ERROR: 0, RUN_START: 1, RUN_END: 2, STT_START: 3, STT_END: 4, INTENT_START: 5, INTENT_END: 6, TTS_START: 7, TTS_END: 8,
   STT_VAD_START: 11, STT_VAD_END: 12, TTS_STREAM_START: 98, TTS_STREAM_END: 99, INTENT_PROGRESS: 100 };
@@ -91,8 +96,23 @@ export const MEDIA = { IDLE: 1, PLAYING: 2, PAUSED: 3, ANNOUNCING: 4 };
 export const MEDIA_COMMAND = { PLAY: 0, PAUSE: 1, STOP: 2, MUTE: 3, UNMUTE: 4, TOGGLE: 5, VOLUME_UP: 6, VOLUME_DOWN: 7 };
 // aioesphomeapi's VoiceAssistantFeature and MediaPlayerEntityFeature flags.
 export const VOICE = { VOICE_ASSISTANT: 1, SPEAKER: 2, API_AUDIO: 4, TIMERS: 8, ANNOUNCE: 16, START_CONVERSATION: 32 };
-// aioesphomeapi's BluetoothProxyFeature flags: the Spot passes on what it hears, as raw advertisements.
+// aioesphomeapi's BluetoothProxyFeature flags: the Spot passes on what it hears, as raw advertisements, and lends
+// Home Assistant connections to devices (REMOTE_CACHING: Home Assistant keeps the services and asks with CONNECT_V3).
 export const BLUETOOTH = { PASSIVE_SCAN: 1, ACTIVE_CONNECTIONS: 2, REMOTE_CACHING: 4, PAIRING: 8, CACHE_CLEARING: 16, RAW_ADVERTISEMENTS: 32 };
+export const DEVICE_REQUEST = { CONNECT: 0, DISCONNECT: 1, PAIR: 2, UNPAIR: 3, CONNECT_V3_WITH_CACHE: 4, CONNECT_V3_WITHOUT_CACHE: 5, CLEAR_CACHE: 6 };
+// Connections lent at once, as ESPHome's proxies do by default.
+export const BLUETOOTH_LIMIT = 3;
+// Errors in the GATT status codes ESPHome passes on (esp_gatt_status_t): no free connection, not connected, not found.
+const GATT_ERROR = { NO_RESOURCES: 0x80, NOT_CONNECTED: 0x85, INVALID_HANDLE: 0x01 };
+/** "AA:BB:CC:DD:EE:FF" for a 48-bit address, and back. */
+export const macOf = (address) => address.toString(16).padStart(12, '0').toUpperCase().match(/../g).join(':');
+export const addressOf = (mac) => parseInt(String(mac).replace(/:/g, ''), 16);
+/** A 128-bit UUID ("0000180f-0000-1000-8000-00805f9b34fb") as the two 64-bit halves ESPHome sends. */
+export function uuidHalves(uuid) {
+  const hex = String(uuid).replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/i.test(hex)) throw new Error(`bad UUID ${uuid}`);
+  return [BigInt(`0x${hex.slice(0, 16)}`), BigInt(`0x${hex.slice(16)}`)];
+}
 const MEDIA_FEATURES = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 9) | (1 << 12) | (1 << 14) | (1 << 20); // pause, volume set, mute, play media, stop, play, announce
 
 const slots = (s) => [...(s.alarms || [])].sort((a, b) => a.id - b.id).slice(0, 4);
@@ -173,9 +193,12 @@ export const newKey = () => randomBytes(32).toString('base64');
  *                     'announce' { url, text } → Promise (resolves when it has been heard), 'timer' { event, id, name, total, left }
  * Returns { apply(), changed(), connected, stop() }.
  */
-export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, act, log = () => {} }) {
+export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, act, gatt = () => {}, log = () => {} }) {
   let server = null, signature = '';
   const clients = new Set();
+  // Bluetooth connections lent to Home Assistant, by device address: { client (who asked), connected, mtu, services }.
+  // The launcher (BleGatt.java) makes them: gatt(command) sends it one, and gattEvent() gets what it reports.
+  const links = new Map();
   const ENTITIES = [
     { kind: 'media', id: 'speaker', name: 'Speaker', icon: 'mdi:speaker' },
     { kind: 'switch', id: 'alarms', name: 'Alarms', icon: 'mdi:alarm' },
@@ -218,9 +241,9 @@ export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, ac
 
   function connection(socket) {
     const c = config(), key = c.key ? Buffer.from(c.key, 'base64') : null;
-    const client = { socket, subscribed: false, voice: 0, bluetooth: false, name: '', last: new Map(), send: null };
+    const client = { socket, subscribed: false, voice: 0, bluetooth: false, slots: false, name: '', last: new Map(), send: null };
     let buffer = Buffer.alloc(0), phase = key ? 'hello' : 'ready', noise = null, keys = null, inCount = 0, outCount = 0, closed = false;
-    const close = () => { if (closed) return; closed = true; clients.delete(client); client.run?.finish(new Error('Home Assistant disconnected.')); try { socket.destroy(); } catch {} };
+    const close = () => { if (closed) return; closed = true; clients.delete(client); client.run?.finish(new Error('Home Assistant disconnected.')); dropLinks(client); try { socket.destroy(); } catch {} };
     const rawFrame = (body) => { const head = Buffer.from([1, body.length >> 8, body.length & 0xff]); socket.write(Buffer.concat([head, body])); };
     client.send = (type, payload = Buffer.alloc(0)) => {
       if (closed) return;
@@ -289,7 +312,7 @@ export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, ac
           client.send(MSG.DeviceInfoResponse, encode([[2, 'string', c.name], [3, 'string', c.mac], [4, 'string', '2025.12.0'], [5, 'string', c.built || ''],
             [6, 'string', 'Echo Spot (Axel)'], [8, 'string', 'jaxels.spot'], [9, 'string', c.version || ''], [12, 'string', 'Axel'],
             [13, 'string', c.friendlyName || c.name], [16, 'string', c.area || ''], [14, 'uint', 1], [17, 'uint', VOICE.VOICE_ASSISTANT | VOICE.API_AUDIO | VOICE.TIMERS | VOICE.ANNOUNCE],
-            [15, 'uint', c.bluetooth ? BLUETOOTH.PASSIVE_SCAN | BLUETOOTH.RAW_ADVERTISEMENTS : 0], [19, 'bool', Boolean(key)]]));
+            [15, 'uint', features(c)], [19, 'bool', Boolean(key)]]));
           break;
         case MSG.ListEntitiesRequest:
           for (const [t, p] of listMessages()) client.send(t, p);
@@ -344,18 +367,139 @@ export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, ac
         case MSG.SubscribeLogsRequest: case MSG.SubscribeHomeassistantServicesRequest: case MSG.SubscribeHomeAssistantStatesRequest:
         case MSG.GetTimeResponse: case MSG.VoiceAssistantSetConfiguration: break;
         // Home Assistant's Bluetooth: it asks for raw advertisements (flag 1), which the Spot's launcher scans for only
-        // while someone listens (BleProxy.java, server.mjs /api/bluetooth/heard). No connections are lent yet.
+        // while someone listens (BleProxy.java, server.mjs /api/bluetooth/heard), and borrows connections (below).
         case MSG.SubscribeBluetoothLEAdvertisementsRequest:
           client.bluetooth = c.bluetooth && (m.uint(1) & 1) === 1;
           if (c.bluetooth && !client.bluetooth) log('ESPHome · Home Assistant asked for Bluetooth in the old form; update Home Assistant');
           else if (client.bluetooth) log(`ESPHome · ${client.name || 'Home Assistant'} listens to Bluetooth through this speaker`);
           break;
         case MSG.UnsubscribeBluetoothLEAdvertisementsRequest: client.bluetooth = false; break;
-        case MSG.SubscribeBluetoothConnectionsFreeRequest: client.send(MSG.BluetoothConnectionsFreeResponse, encode([[1, 'uint', 0], [2, 'uint', 0]])); break;
+        case MSG.SubscribeBluetoothConnectionsFreeRequest: client.slots = true; client.send(MSG.BluetoothConnectionsFreeResponse, freeMessage(c)); break;
+        case MSG.BluetoothDeviceRequest: deviceRequest(client, c, m.uint(1), m.uint(2)); break;
+        case MSG.BluetoothGATTGetServicesRequest: sendServices(client, m.uint(1)); break;
+        case MSG.BluetoothGATTReadRequest: toDevice(client, m.uint(1), m.uint(2), { op: 'read' }); break;
+        case MSG.BluetoothGATTReadDescriptorRequest: toDevice(client, m.uint(1), m.uint(2), { op: 'readDescriptor' }); break;
+        case MSG.BluetoothGATTWriteRequest: toDevice(client, m.uint(1), m.uint(2), { op: 'write', response: m.bool(3), data: m.bytes(4).toString('base64') }); break;
+        case MSG.BluetoothGATTWriteDescriptorRequest: toDevice(client, m.uint(1), m.uint(2), { op: 'writeDescriptor', data: m.bytes(3).toString('base64') }); break;
+        case MSG.BluetoothGATTNotifyRequest: toDevice(client, m.uint(1), m.uint(2), { op: 'notify', enable: m.bool(3) }); break;
         default: log(`ESPHome · not handled: ${NAME[type] || type}`);
       }
     }
   }
+  // ----- Bluetooth connections -----
+  const lending = (c) => Boolean(c.bluetooth && c.connections);
+  function features(c) {
+    if (!c.bluetooth) return 0;
+    return BLUETOOTH.PASSIVE_SCAN | BLUETOOTH.RAW_ADVERTISEMENTS
+      | (lending(c) ? BLUETOOTH.ACTIVE_CONNECTIONS | BLUETOOTH.REMOTE_CACHING | BLUETOOTH.PAIRING | BLUETOOTH.CACHE_CLEARING : 0);
+  }
+  function freeMessage(c = config()) {
+    const limit = lending(c) ? BLUETOOTH_LIMIT : 0;
+    return encode([[1, 'uint', Math.max(0, limit - links.size)], [2, 'uint', limit], ...[...links.keys()].map((a) => [3, 'uint', a])]);
+  }
+  function slotsChanged() { const payload = freeMessage(); for (const client of clients) if (client.slots) client.send(MSG.BluetoothConnectionsFreeResponse, payload); }
+  const linkState = (client, address, connected, mtu = 0, error = 0) =>
+    client.send(MSG.BluetoothDeviceConnectionResponse, encode([[1, 'uint', address], [2, 'bool', connected], [3, 'uint', mtu], [4, 'int', error]]));
+  const gattError = (client, address, handle, error) =>
+    client.send(MSG.BluetoothGATTErrorResponse, encode([[1, 'uint', address], [2, 'uint', handle], [3, 'int', error]]));
+  function deviceRequest(client, c, address, kind) {
+    const mac = macOf(address), link = links.get(address);
+    if (kind === DEVICE_REQUEST.CONNECT || kind === DEVICE_REQUEST.CONNECT_V3_WITH_CACHE || kind === DEVICE_REQUEST.CONNECT_V3_WITHOUT_CACHE) {
+      if (!lending(c)) return linkState(client, address, false, 0, GATT_ERROR.NO_RESOURCES);
+      if (link) { link.client = client; if (link.connected) linkState(client, address, true, link.mtu); return; }
+      if (links.size >= BLUETOOTH_LIMIT) return linkState(client, address, false, 0, GATT_ERROR.NO_RESOURCES);
+      links.set(address, { client, connected: false, mtu: 0, services: [] });
+      slotsChanged();
+      log(`ESPHome · ${client.name || 'Home Assistant'} connects to a Bluetooth device through this speaker`);
+      return gatt({ op: 'connect', address: mac });
+    }
+    if (kind === DEVICE_REQUEST.DISCONNECT) {
+      if (!link) return linkState(client, address, false);
+      return gatt({ op: 'disconnect', address: mac });
+    }
+    if (!lending(c)) {
+      const type = kind === DEVICE_REQUEST.PAIR ? MSG.BluetoothDevicePairingResponse : kind === DEVICE_REQUEST.UNPAIR ? MSG.BluetoothDeviceUnpairingResponse : MSG.BluetoothDeviceClearCacheResponse;
+      return client.send(type, encode([[1, 'uint', address], [2, 'bool', false], [3, 'int', GATT_ERROR.NO_RESOURCES]]));
+    }
+    if (kind === DEVICE_REQUEST.PAIR) return gatt({ op: 'pair', address: mac });
+    if (kind === DEVICE_REQUEST.UNPAIR) return gatt({ op: 'unpair', address: mac });
+    if (kind === DEVICE_REQUEST.CLEAR_CACHE) return gatt({ op: 'clearCache', address: mac });
+    log(`ESPHome · unknown Bluetooth device request ${kind}`);
+  }
+  function sendServices(client, address) {
+    const link = links.get(address);
+    if (!link?.connected) return gattError(client, address, 0, GATT_ERROR.NOT_CONNECTED);
+    const uuid = (u) => uuidHalves(u).map((half) => [1, 'uint', half]);
+    // One service to a message, as ESPHome sends them, then "done".
+    for (const service of link.services) {
+      const characteristics = service.characteristics.map((ch) => [3, 'message', encode([...uuid(ch.uuid), [2, 'uint', ch.handle], [3, 'uint', ch.properties],
+        ...ch.descriptors.map((d) => [4, 'message', encode([...uuid(d.uuid), [2, 'uint', d.handle]])])])]);
+      client.send(MSG.BluetoothGATTGetServicesResponse, encode([[1, 'uint', address], [2, 'message', encode([...uuid(service.uuid), [2, 'uint', service.handle], ...characteristics])]]));
+    }
+    client.send(MSG.BluetoothGATTGetServicesDoneResponse, encode([[1, 'uint', address]]));
+  }
+  function toDevice(client, address, handle, command) {
+    const link = links.get(address);
+    if (!link?.connected) return gattError(client, address, handle, GATT_ERROR.NOT_CONNECTED);
+    link.client = client;
+    gatt({ ...command, address: macOf(address), handle });
+  }
+  // Home Assistant gone: its connections are let go (ESPHome does the same).
+  function dropLinks(client) {
+    for (const [address, link] of links) if (link.client === client) gatt({ op: 'disconnect', address: macOf(address) });
+  }
+  function servicesFrom(list) {
+    const handle = (n) => Math.max(0, Math.min(0xffff, Math.round(Number(n) || 0)));
+    const clean = (u) => { uuidHalves(u); return String(u); };
+    return (Array.isArray(list) ? list : []).slice(0, 64).map((s) => ({ uuid: clean(s.uuid), handle: handle(s.handle),
+      characteristics: (Array.isArray(s.characteristics) ? s.characteristics : []).slice(0, 128).map((ch) => ({ uuid: clean(ch.uuid), handle: handle(ch.handle),
+        properties: handle(ch.properties) & 0xff, descriptors: (Array.isArray(ch.descriptors) ? ch.descriptors : []).slice(0, 16).map((d) => ({ uuid: clean(d.uuid), handle: handle(d.handle) })) })) }));
+  }
+  /**
+   * What the launcher reports about a connection: { type, address ("AA:BB:..."), ... }:
+   *   connection { connected, mtu, error, services: [{ uuid, handle, characteristics: [{ uuid, handle, properties, descriptors: [{ uuid, handle }] }] }] }
+   *   read { handle, data (base64) }, write { handle }, notifyDone { handle }, notify { handle, data }, error { handle, error }
+   *   pair { paired, error }, unpair { success, error }, clearCache { success, error }
+   */
+  function gattEvent(event) {
+    const address = addressOf(event?.address), link = links.get(address);
+    if (!Number.isFinite(address) || address <= 0 || address >= 2 ** 48) return;
+    const owner = link && clients.has(link.client) ? link.client : null; // only the Home Assistant that asked hears of it
+    const data = () => Buffer.from(String(event.data || ''), 'base64');
+    const handle = Math.max(0, Math.min(0xffff, Math.round(Number(event.handle) || 0)));
+    const error = Math.round(Number(event.error) || 0);
+    switch (event.type) {
+      case 'connection':
+        if (event.connected === true) {
+          if (!link) return gatt({ op: 'disconnect', address: macOf(address) }); // nobody asked for it any more
+          link.connected = true; link.mtu = Math.max(23, Math.min(517, Math.round(Number(event.mtu) || 23)));
+          try { link.services = servicesFrom(event.services); } catch (e) { log(`ESPHome · the device's services were not readable: ${e.message}`); link.services = []; }
+          if (owner) linkState(owner, address, true, link.mtu);
+        } else {
+          if (link) { links.delete(address); slotsChanged(); }
+          if (owner) linkState(owner, address, false, 0, error);
+        }
+        return;
+      case 'read': return owner?.send(MSG.BluetoothGATTReadResponse, encode([[1, 'uint', address], [2, 'uint', handle], [3, 'bytes', data()]]));
+      case 'write': return owner?.send(MSG.BluetoothGATTWriteResponse, encode([[1, 'uint', address], [2, 'uint', handle]]));
+      case 'notifyDone': return owner?.send(MSG.BluetoothGATTNotifyResponse, encode([[1, 'uint', address], [2, 'uint', handle]]));
+      case 'notify': return owner?.send(MSG.BluetoothGATTNotifyDataResponse, encode([[1, 'uint', address], [2, 'uint', handle], [3, 'bytes', data()]]));
+      case 'error': return owner && gattError(owner, address, handle, error || GATT_ERROR.NOT_CONNECTED);
+      case 'pair': return owner?.send(MSG.BluetoothDevicePairingResponse, encode([[1, 'uint', address], [2, 'bool', event.paired === true], [3, 'int', error]]));
+      case 'unpair': return owner?.send(MSG.BluetoothDeviceUnpairingResponse, encode([[1, 'uint', address], [2, 'bool', event.success === true], [3, 'int', error]]));
+      case 'clearCache': return owner?.send(MSG.BluetoothDeviceClearCacheResponse, encode([[1, 'uint', address], [2, 'bool', event.success === true], [3, 'int', error]]));
+      default: log(`ESPHome · unknown Bluetooth event ${String(event.type).slice(0, 30)}`);
+    }
+  }
+  // Every connection let go at once (the launcher gone, Bluetooth off, the proxy turned off): Home Assistant is told.
+  function dropAll() {
+    for (const [address, link] of links) {
+      gatt({ op: 'disconnect', address: macOf(address) });
+      if (link.client && clients.has(link.client)) linkState(link.client, address, false, 0, GATT_ERROR.NOT_CONNECTED);
+    }
+    if (links.size) { links.clear(); slotsChanged(); }
+  }
+
   function sendStates(client, force = false) {
     for (const [type, payload] of stateMessages()) {
       const id = payload.toString('base64'), key = `${type}:${payload.subarray(0, 6).toString('hex')}`;
@@ -424,9 +568,10 @@ export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, ac
   return {
     apply() {
       const c = config();
-      const next = c.on ? JSON.stringify([c.key, c.name, port, host, Boolean(c.bluetooth)]) : '';
+      const next = c.on ? JSON.stringify([c.key, c.name, port, host, features(c)]) : '';
       if (next === signature) return changed();
       signature = next;
+      dropAll();
       for (const client of clients) try { client.socket.destroy(); } catch {}
       clients.clear();
       server?.close(); server = null;
@@ -451,9 +596,14 @@ export function createEsphome({ port = 6053, host = '0.0.0.0', config, state, ac
     },
     /** Whether a Home Assistant listens to Bluetooth through this speaker now: the launcher scans only then. */
     get bluetoothWanted() { return [...clients].some((client) => client.bluetooth); },
+    gattEvent,
+    dropAll,
+    /** Connections lent now, and whether the launcher should take connection commands (lending, and Home Assistant here). */
+    get linked() { return links.size; },
+    get lendWanted() { return lending(config()) && ([...clients].some((client) => client.bluetooth) || links.size > 0); },
     /** Whether Home Assistant listens to this speaker as a voice assistant now. */
     get satellite() { return [...clients].some((c) => c.voice); },
     get connected() { return [...clients].map((client) => client.name); },
-    stop() { signature = ''; for (const client of clients) try { client.socket.destroy(); } catch {} clients.clear(); server?.close(); server = null; },
+    stop() { signature = ''; dropAll(); for (const client of clients) try { client.socket.destroy(); } catch {} clients.clear(); server?.close(); server = null; },
   };
 }

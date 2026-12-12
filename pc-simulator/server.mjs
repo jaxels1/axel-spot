@@ -350,8 +350,21 @@ const esphomePort = Number(process.env.JAXELS_ESPHOME_PORT) || 6053;
 // The launcher's last word on Bluetooth (POST /api/bluetooth/heard), for Settings: when, whether it scans, any problem;
 // and the devices heard in the last minute, by address.
 // able: the launcher says Android offers Bluetooth LE scanning here (BleProxy.java); only then is the proxy offered.
-let bluetoothHeard = { at: 0, scanning: false, able: false, problem: '' };
+let bluetoothHeard = { at: 0, scanning: false, able: false, connect: false, problem: '' };
 const bluetoothSeen = new Map();
+// Connections Home Assistant borrows (BleGatt.java): commands wait here for the launcher, which asks with a long
+// POST /api/bluetooth/gatt; gattAsked is when it last asked. Without a launcher asking, a connection fails at once.
+const gattCommands = [];
+let gattWaiter = null, gattAsked = 0;
+const launcherAsks = () => Boolean(gattWaiter) || Date.now() - gattAsked < 30_000;
+function toLauncher(command) {
+  if (!launcherAsks()) {
+    if (command.op === 'connect' || command.op === 'disconnect') setImmediate(() => esphome.gattEvent({ type: 'connection', address: command.address, connected: false, error: 0x85 }));
+    return;
+  }
+  if (gattCommands.length < 500) gattCommands.push(command);
+  gattWaiter?.();
+}
 const esphomeMdns = lan && !process.env.JAXELS_NO_MDNS ? createMdns({ address: lanAddress, log: (text) => toPages('log', { text }) }) : null;
 async function announceFromHome({ url, text }) {
   if (![...sessions.values()].some((s) => s.local)) return false; // the Spot's own screen, not a phone's settings page
@@ -373,7 +386,9 @@ async function announceFromHome({ url, text }) {
   return result;
 }
 const esphome = createEsphome({ port: esphomePort, host: lan ? '0.0.0.0' : '127.0.0.1', log: (text) => toPages('log', { text }),
+  gatt: toLauncher,
   config: () => ({ on: store.config.esphome?.on === true, key: store.config.esphome?.encryption || '', name: espName, mac: espMac, bluetooth: store.config.esphome?.bluetooth !== false && bluetoothHeard.able,
+    connections: bluetoothHeard.connect,
     friendlyName: store.config.spotify?.name || 'Axel', version: process.env.JAXELS_VERSION || '' }),
   state: () => ({ volume: mutedFrom ?? knownVolume, muted: mutedFrom !== null, alarmsOn: alarmsOnNow(), nextAlarm: nextAlarmAt(), alarms: alarmScreen(), bedtime: store.config.bedtime?.on === true,
     media: announcing.size ? 'announcing' : nowPlaying?.track ? (nowPlaying.playing ? 'playing' : 'paused') : 'idle' }),
@@ -1402,7 +1417,7 @@ async function api(request, response, url) {
     });
     return;
   }
-  if (action === 'GET /api/state') return json(response, 200, { setup: setupState(store.config), settings: store.publicConfig(), expressions: store.expressions(), alarms: store.alarms(), memory: store.memory(), hasAlarmSound: store.hasSound(), sounds: store.sounds(), internet: internet.status(), spotify: { available: spotify.available(), now: spotify.now() }, airplay: { on: Boolean(airplay.port), now: airplay.now() }, mqtt: { connected: haMqtt.connected }, esphome: { connected: esphome.connected, satellite: esphome.satellite, bluetooth: { able: bluetoothHeard.able, listening: esphome.bluetoothWanted, scanning: bluetoothHeard.scanning && Date.now() - bluetoothHeard.at < 15_000, devices: [...bluetoothSeen.values()].filter((at) => Date.now() - at < 60_000).length, problem: bluetoothHeard.problem } }, wakeWords: Object.fromEntries(Object.entries(WAKE_WORDS).map(([word, about]) => [word, { name: about.name }])) });
+  if (action === 'GET /api/state') return json(response, 200, { setup: setupState(store.config), settings: store.publicConfig(), expressions: store.expressions(), alarms: store.alarms(), memory: store.memory(), hasAlarmSound: store.hasSound(), sounds: store.sounds(), internet: internet.status(), spotify: { available: spotify.available(), now: spotify.now() }, airplay: { on: Boolean(airplay.port), now: airplay.now() }, mqtt: { connected: haMqtt.connected }, esphome: { connected: esphome.connected, satellite: esphome.satellite, bluetooth: { able: bluetoothHeard.able, listening: esphome.bluetoothWanted, scanning: bluetoothHeard.scanning && Date.now() - bluetoothHeard.at < 15_000, devices: [...bluetoothSeen.values()].filter((at) => Date.now() - at < 60_000).length, connect: bluetoothHeard.connect, linked: esphome.linked, problem: bluetoothHeard.problem } }, wakeWords: Object.fromEntries(Object.entries(WAKE_WORDS).map(([word, about]) => [word, { name: about.name }])) });
   if (action === 'GET /api/alarm-sound') {
     const sound = store.sound(url.searchParams.get('kind') || 'alarm');
     if (!sound) return json(response, 404, { error: 'No custom alarm sound.' });
@@ -1628,10 +1643,29 @@ async function api(request, response, url) {
     const now = Date.now();
     for (const ad of ads) bluetoothSeen.set(ad.address, now);
     for (const [address, at] of bluetoothSeen) if (now - at > 60_000) bluetoothSeen.delete(address);
-    const able = input.able === true, changed = able !== bluetoothHeard.able;
-    bluetoothHeard = { at: now, scanning: input.scanning === true, able, problem: string(input.problem, 200) };
+    const able = input.able === true, connect = able && input.connect === true, changed = able !== bluetoothHeard.able || connect !== bluetoothHeard.connect;
+    bluetoothHeard = { at: now, scanning: input.scanning === true, able, connect, problem: string(input.problem, 200) };
     if (changed) applyEsphome(); // Home Assistant reconnects and sees the device as a Bluetooth proxy, or no longer
     return json(response, 200, { scan: able && store.config.esphome?.on === true && store.config.esphome?.bluetooth !== false && esphome.bluetoothWanted });
+  }
+  // Connections Home Assistant borrows (lib/esphome.mjs, BleGatt.java): the launcher posts what happened (events) and,
+  // with wait, holds the request open until there are commands for it, 20 seconds at most.
+  if (action === 'POST /api/bluetooth/gatt') {
+    if (!loopback(request.socket.remoteAddress)) return json(response, 403, { error: 'Only the Spot sends this.' });
+    gattAsked = Date.now();
+    for (const event of Array.isArray(input.events) ? input.events.slice(0, 200) : []) if (event && typeof event === 'object') esphome.gattEvent(event);
+    if (input.reset === true) esphome.dropAll(); // the launcher started afresh or Bluetooth went off: no connection is left
+    if (input.wait === true && !gattCommands.length) {
+      gattWaiter?.();
+      await new Promise((done) => {
+        const timer = setTimeout(finish, 20_000);
+        function finish() { clearTimeout(timer); if (gattWaiter === finish) gattWaiter = null; done(); }
+        gattWaiter = finish;
+        response.once('close', finish);
+      });
+      gattAsked = Date.now();
+    }
+    return json(response, 200, { commands: input.wait === true ? gattCommands.splice(0) : [], lend: esphome.lendWanted });
   }
   // Join or forget a Wi-Fi network. The password goes to Android and is not kept or logged here.
   if (action === 'POST /api/wifi') {

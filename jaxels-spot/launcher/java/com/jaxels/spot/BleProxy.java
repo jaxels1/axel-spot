@@ -40,6 +40,7 @@ import java.util.List;
  * its Broadcom vendor library puts the BCM43569A2 in UART sleep mode with no way to wake it, so the first command after
  * a quiet spell (a scan's, every time) is lost and Bluetooth restarts. The flash zip of 0.5.7 or newer turns that sleep
  * mode off (installer/bluetooth-vendor.patch) and only then declares the feature; without it nothing is scanned.
+ * Connections Home Assistant borrows are BleGatt's; connect, in each message, says whether it lends them.
  */
 final class BleProxy {
     private static final long ASK_EVERY_MS = 5_000, SEND_EVERY_MS = 500, RESTART_EVERY_MS = 25 * 60_000;
@@ -87,7 +88,7 @@ final class BleProxy {
             boolean wanted;
             JSONArray batch;
             synchronized (waitingLock) { batch = waiting; waiting = new JSONArray(); }
-            try { wanted = ask(batch, scanning, able(context)); }
+            try { wanted = ask(context, batch, scanning, able(context)); }
             catch (Exception e) { wanted = false; }
             long now = System.currentTimeMillis();
             // Bluetooth went off soon after a scan started: taken as the scan's doing (see above).
@@ -170,8 +171,8 @@ final class BleProxy {
     }
 
     /** Sends what was heard; true if a Home Assistant listens and the Spot should scan. */
-    private static boolean ask(JSONArray ads, boolean scanning, boolean able) throws Exception {
-        byte[] body = new JSONObject().put("ads", ads).put("scanning", scanning).put("able", able).put("problem", problem).toString().getBytes(StandardCharsets.UTF_8);
+    private static boolean ask(Context context, JSONArray ads, boolean scanning, boolean able) throws Exception {
+        byte[] body = new JSONObject().put("ads", ads).put("scanning", scanning).put("able", able).put("connect", able && BleGatt.able(context)).put("problem", problem).toString().getBytes(StandardCharsets.UTF_8);
         HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + BrainService.PORT + "/api/bluetooth/heard").openConnection();
         try {
             c.setConnectTimeout(2_000); c.setReadTimeout(5_000);

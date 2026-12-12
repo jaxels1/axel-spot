@@ -72,6 +72,7 @@ public final class BrainService extends Service {
         Updater.trial(this);
         // Home Assistant's Bluetooth proxy: scans only while a Home Assistant listens (BleProxy.java).
         BleProxy.start(this);
+        BleGatt.start(this);
     }
 
     @Override
@@ -183,6 +184,7 @@ public final class BrainService extends Service {
         unregisterReceiver(zoneChanged);
         try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(online); } catch (IllegalArgumentException ignored) {}
         BleProxy.stop();
+        BleGatt.stop();
         stopNode();
         super.onDestroy();
     }

@@ -96,6 +96,9 @@ existing install; nothing else changes. It patches only the exact files of Linea
 so on any other build it leaves Bluetooth alone. The uninstall zip puts the original files back. A LineageOS update
 replaces them with unpatched ones: flash the zip again after one.
 
+The same flash zip covers connections (0.5.8 and newer): Home Assistant can connect to Bluetooth devices through the
+Spot, three at a time. Nothing more to install.
+
 ### Upgrading a Proxmox home server to v0.1.13
 
 The Spot updates itself, but a home server made with `setup-proxmox.sh` from an older release needs two one-time

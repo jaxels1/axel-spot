@@ -10,7 +10,7 @@ buttons and updates itself from this repository's releases.
 - **Releases:** each one carries `jaxels-spot.apk` and `jaxels-spot.json` (read by the Spot's updater), the TWRP flash
   zip, the uninstall zip and the third-party notices.
 
-**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.7 (beta).
+**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.8 (beta).
 
 ## In use
 
@@ -39,7 +39,7 @@ The Spot's round screen, from the simulator (the same page the Spot runs), and t
 - **Look:** 14 eye colours ("make your eyes purple") and 13 fonts for the clock and screens, all built into the Spot.
 - **Sounds:** 7 sound packs for the wake, volume, listening-ended, button and microphone sounds, your own sound for each kind, and a voice loudness of its own.
 - **Music and video:** YouTube Music (home server), internet radio and podcasts by voice. Spotify Connect, AirPlay, DLNA and casting from Home Assistant. Multi-room with Snapcast: the Spot plays in step with a Snapcast server's other speakers (FLAC or PCM streams). Videos cast to the Spot play on its round screen.
-- **Home Assistant:** the Spot shows up by itself over MQTT, with 16 entities (volume, all alarms on or off, night screen, announce, next alarm, now playing, firmware updates…), plus each alarm's own time and switch: change one alarm's time, turn one off on its own, or add one (New alarm). Or, with no broker, as a native **ESPHome device**: Home Assistant finds it on the Wi-Fi, asks for the key shown in Settings, and gets the speaker (with announcements over the music), the Alarms and Bedtime switches, Stop alarm, Goodnight, Good morning, the next alarm, and four alarm slots (change a time, turn one alarm off, or type a time in an empty slot to add one). The Spot is then also a voice satellite for Home Assistant's Assist (announcements, timers). Assist and cameras work too. Say "show my dashboard" to see a Home Assistant dashboard on the round screen, already signed in. Say "answer on the kitchen speaker" and answers play on any speaker Home Assistant knows. The Spot is also a **Bluetooth proxy** for Home Assistant: it passes on the Bluetooth LE devices it hears, such as thermometers, plant sensors and trackers (needs the flash zip of 0.5.7 or newer once).
+- **Home Assistant:** the Spot shows up by itself over MQTT, with 16 entities (volume, all alarms on or off, night screen, announce, next alarm, now playing, firmware updates…), plus each alarm's own time and switch: change one alarm's time, turn one off on its own, or add one (New alarm). Or, with no broker, as a native **ESPHome device**: Home Assistant finds it on the Wi-Fi, asks for the key shown in Settings, and gets the speaker (with announcements over the music), the Alarms and Bedtime switches, Stop alarm, Goodnight, Good morning, the next alarm, and four alarm slots (change a time, turn one alarm off, or type a time in an empty slot to add one). The Spot is then also a voice satellite for Home Assistant's Assist (announcements, timers). Assist and cameras work too. Say "show my dashboard" to see a Home Assistant dashboard on the round screen, already signed in. Say "answer on the kitchen speaker" and answers play on any speaker Home Assistant knows. The Spot is also a **Bluetooth proxy** for Home Assistant: it passes on the Bluetooth LE devices it hears, such as thermometers, plant sensors and trackers (needs the flash zip of 0.5.7 or newer once). Since 0.5.8 Home Assistant can also connect to up to three Bluetooth devices at a time through it, and pair with them, for devices that need a connection; this is new and has not yet been tried with a real device.
 - **Calls:** a phone through your phone system or a SIP provider ("call mom", "answer", "hang up"), calls between Spots on the same Wi-Fi, Drop In between Spots that share a household key, and "call for help", which rings your help contacts one after another. Off until you turn it on in Settings.
 - **Languages:** it hears you and answers in your language, and the screens are translated into 12 languages.
 - **Updates:** signed releases install themselves from GitHub or from Home Assistant's update card. Each one is tested on the Spot before it installs, waits while something plays, and if it doesn't start properly afterwards, the Spot goes back to the version it had.
@@ -49,7 +49,6 @@ The Spot's round screen, from the simulator (the same page the Spot runs), and t
 - Translated settings page
 - Echo cancellation, so it hears you over its own music
 - Acting as a Bluetooth speaker
-- Bluetooth proxy connections, so Home Assistant can connect to Bluetooth devices through the Spot
 - Deeper Home Assistant support (photos from Home Assistant media)
 - AirPlay 2 groups
 - v1.0.0: the first stable release

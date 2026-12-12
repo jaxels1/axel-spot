@@ -659,9 +659,9 @@ export function installCompanion({ state, api, note, log, audio, onExpression, s
     $('esphome-bluetooth').closest('label').hidden = $('esphome-bluetooth-note').hidden = !b?.able;
     $('esphome-bluetooth').checked = e.bluetooth !== false; $('esphome-bluetooth').disabled = !e.on;
     $('esphome-bluetooth-note').textContent = !e.on || e.bluetooth === false || !b
-      ? 'A Bluetooth proxy: thermometers, plant sensors, trackers and other Bluetooth devices in this room show up in Home Assistant. The Spot listens only while Home Assistant asks.'
+      ? `A Bluetooth proxy: thermometers, plant sensors, trackers and other Bluetooth devices in this room show up in Home Assistant${b?.connect ? ', and it can connect to up to three at a time through the Spot' : ''}. The Spot listens only while Home Assistant asks.`
       : b.problem ? b.problem
-      : b.scanning ? `Listening for Home Assistant: ${b.devices === 1 ? 'one Bluetooth device' : `${b.devices} Bluetooth devices`} heard in the last minute.`
+      : b.scanning ? `Listening for Home Assistant: ${b.devices === 1 ? 'one Bluetooth device' : `${b.devices} Bluetooth devices`} heard in the last minute${b.linked ? `, ${b.linked === 1 ? 'one' : b.linked} connected through the Spot` : ''}.`
       : b.listening ? 'Home Assistant listens; the Spot is starting to scan.'
       : 'On. The Spot starts listening once Home Assistant connects and asks.';
   }
