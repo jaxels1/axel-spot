@@ -179,7 +179,9 @@ export function homeMarkup(h) {
 
 export function createGlance({ element, fetchJson, post, onChange = () => {}, log = () => {} }) {
   // page: the open screen's own layer inside the round; while one screen slides out and the next in, both are there.
-  let kind = '', idle = 0, loop = 0, opened = 0, sky = null, page = null, place = '';
+  // fade: the round's fade-out on closing. It holds opacity 0 when done, and Chrome no longer lists a finished
+  // animation in getAnimations(), so it is kept here and cancelled by hand, or the next screen opens invisible.
+  let kind = '', idle = 0, loop = 0, opened = 0, sky = null, page = null, place = '', fade = null;
   const seen = new Map(); // each screen's last data, shown at once on the next visit while fresh data loads
   const still = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   // Entering motion fills nothing (it ends where the page rests anyway); leaving motion holds its end until removed.
@@ -196,14 +198,18 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     const leaving = page, leavingSky = sky;
     page = null; sky = null; editing = null;
     onChange(false);
-    const done = () => { leavingSky?.stop(); leaving?.remove(); if (!kind) { element.hidden = true; element.replaceChildren(); } };
+    const done = () => { leavingSky?.stop(); leaving?.remove(); if (!kind) { element.hidden = true; element.replaceChildren(); } unfade(); };
     if (!leaving) return done();
     leaving.style.pointerEvents = 'none';
     void animate(leaving, direction
       ? [{ transform: `translateX(${from}px)` }, { transform: `translateX(${-direction * width() * 0.6}px)` }]
       : [{ transform: 'scale(1)' }, { transform: 'scale(.94)' }], CLOSE_MS, true);
-    void animate(element, [{ opacity: 1 }, { opacity: 0 }], CLOSE_MS, true).then(done);
+    if (still() || !element.animate) return done();
+    const mine = fade = element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CLOSE_MS, easing: EASE, fill: 'forwards' });
+    // Cancelled by an open: only the old page goes; the round stays up for the new one.
+    void mine.finished.catch(() => {}).then(() => { if (fade === mine) done(); else { leavingSky?.stop(); leaving.remove(); } });
   }
+  function unfade() { const was = fade; fade = null; was?.cancel(); }
   function radar(data, target) {
     const zoom = data.zoom, home = tileOf(data.latitude, data.longitude, zoom);
     // 3 by 3 tiles with home's tile in the middle, moved so home is at the screen's centre.
@@ -280,7 +286,7 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     if (which === 'calendar') view = options.view || (kind === 'calendar' ? view : 'day');
     if (which === 'weather') place = String(options.place || '').slice(0, 100);
     const direction = Math.sign(options.direction || 0), from = Number(options.from) || 0;
-    for (const running of element.getAnimations?.() || []) running.cancel(); // a screen fading away comes back
+    unfade(); // a screen fading away (or faded) comes back at full strength
     const wasOpen = Boolean(kind), old = page, oldSky = sky;
     clearInterval(loop); sky = null;
     if (which === 'alarms' || kind === 'alarms') editing = null;
