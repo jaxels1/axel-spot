@@ -54,7 +54,9 @@ export const toolList = [
   tool('web_search', 'Look up current public information on the web through the selected search provider. Slow: use only when asked to look something up or for news and other things that change, never for general knowledge.', { query: str }, ['query']),
   tool('world_time', 'Get the exact current time in another place. timezone is an IANA name such as America/New_York, Europe/London or Asia/Tokyo. Fast. Always use it for the time somewhere else; never work it out yourself.', { timezone: str }, ['timezone']),
   tool('calculate', 'Work out arithmetic exactly: sums, tips, splitting a bill, percentages, unit sums. expression uses numbers, + - * / ^, parentheses, % (15% of 80), sqrt(), sin/cos/tan in degrees, log (base 10), ln, round, pi. Fast. Always use it for any arithmetic beyond one-digit sums; never work it out yourself.', { expression: str }, ['expression']),
-  tool('weather', 'Get current weather and a short forecast for a place.', { location: str }, ['location']),
+  tool('weather', 'Get current weather and a short forecast for a place. Your weather screen opens with it by itself.', { location: str }, ['location']),
+  tool('show_screen', 'Open one of your screens over your eyes, when the user asks to see something or a screen would help: weather (place: a town other than home), radar (the rain map), calendar, alarms (they can be changed there by touch), todo (a list: list names it), home (lights and switches); face goes back to your eyes. The weather tool and the alarm tools open their screens by themselves. It goes back to your eyes after half a minute untouched.',
+    { screen: oneOf(['weather', 'radar', 'calendar', 'alarms', 'todo', 'home', 'face']), place: str, list: str }, ['screen']),
   // Measured Dec 6 2026 with the home model (granite4:tiny-h): it called this for all 11 requests tried, but an example
   // in this text was copied word for word ("calm piano"), so there is none; vague picks are handled in lib/music.mjs.
   tool('play_music', 'Play music now, from YouTube Music: the best match for query, then songs like it. query is what to search: a song title with its artist, an artist, an album, or a genre. Asked to recommend, choose or play your favorite: pick one real song you like and pass its title and artist. Asked for a mood or an activity: pass a genre that fits, with the mood. It returns what is playing; then say a few words at most. Never say music is playing unless this returned it.', { query: str }, ['query']),
@@ -119,7 +121,8 @@ const composeTool = tool('compose_animation',
 // The home model reads its whole prompt again whenever Ollama's cache of it is lost (it keeps one conversation): at
 // about 110 tokens a second on a CPU, the full 2,450 took over 20 s. So it gets only the tools it can use: its eyes act
 // through inline cues instead of the eye tools, it cannot see, and Home Assistant and webhooks only once set up.
-const FACE_TOOLS = new Set(['set_expression', 'perform_sequence', 'eye_gesture', 'os_morph', 'list_expressions', 'capture_vision']);
+// Nor show_screen: its screens open with the weather and alarm tools, and "show the weather" needs no model at all.
+const FACE_TOOLS = new Set(['set_expression', 'perform_sequence', 'eye_gesture', 'os_morph', 'list_expressions', 'capture_vision', 'show_screen']);
 export function toolsFor(config, local = false) {
   if (local) {
     return toolList.filter((tool) => !FACE_TOOLS.has(tool.name)
@@ -413,18 +416,31 @@ export function createExecutor(store, emit, requestVision, signal, playMusic = n
       if (name === 'show_steps') return device?.steps ? device.steps(input) : { error: 'Steps cannot be shown here.' };
       if (name === 'set_volume') return device ? device.volume(input) : { error: 'The volume cannot be changed here.' };
       if (name === 'power') return device ? device.power(input.action) : { error: 'jaxels cannot turn off from here.' };
-      if (name === 'cancel_alarm') { const removed = store.removeAlarm(input.id); if (removed) emit('alarms_changed', {}); return { removed }; }
+      if (name === 'show_screen') {
+        const screen = ['weather', 'radar', 'calendar', 'alarms', 'todo', 'home', 'face'].includes(input.screen) ? input.screen : '';
+        if (!screen) return { error: 'Choose weather, radar, calendar, alarms, todo, home or face.' };
+        emit('glance', screen === 'face' ? { kind: null } : { kind: screen, ...(input.place ? { place: string(input.place, 100) } : {}), ...(input.list ? { list: string(input.list, 60) } : {}) });
+        return { shown: screen };
+      }
+      if (name === 'cancel_alarm') {
+        const wasAlarm = store.alarms?.().some?.((item) => item.id === Number(input.id) && item.kind === 'alarm');
+        const removed = store.removeAlarm(input.id);
+        if (removed) { emit('alarms_changed', {}); if (wasAlarm) emit('glance', { kind: 'alarms' }); }
+        return { removed };
+      }
       if (name === 'alarms_on') {
         const changed = store.setAlarmsOn(input.id != null ? [Number(input.id)] : null, input.on !== false);
-        emit('alarms_changed', {});
+        emit('alarms_changed', {}); emit('glance', { kind: 'alarms' });
         return { turned: input.on !== false ? 'on' : 'off', alarms: changed.map((item) => ({ id: item.id, at: spokenWhen(item.due) })) };
       }
-      if (name === 'skip_alarm') { const skipped = store.skipAlarm(input.id); if (!skipped) throw new Error('No such alarm waiting.'); emit('alarms_changed', {}); return { skipped: skipped.removed ? 'cancelled' : 'skipped', next: skipped.removed ? null : localStamp(skipped.due) }; }
+      if (name === 'skip_alarm') { const skipped = store.skipAlarm(input.id); if (!skipped) throw new Error('No such alarm waiting.'); emit('alarms_changed', {}); emit('glance', { kind: 'alarms' }); return { skipped: skipped.removed ? 'cancelled' : 'skipped', next: skipped.removed ? null : localStamp(skipped.due) }; }
       if (['set_timer', 'set_alarm', 'set_reminder'].includes(name)) {
         // An alarm's date wins over seconds: the home model sometimes sends both, the seconds worked out wrong.
         const at = name === 'set_timer' ? NaN : localDue(input.when);
         const due = Number.isFinite(at) ? at : Number.isFinite(input.seconds) ? Date.now() + input.seconds * 1000 : localDue(input.when);
-        const item = store.schedule(name.slice(4), input.label, due, name === 'set_alarm' ? input.repeat : ''); emit('alarms_changed', {}); return { scheduled: item };
+        const item = store.schedule(name.slice(4), input.label, due, name === 'set_alarm' ? input.repeat : ''); emit('alarms_changed', {});
+        if (name === 'set_alarm') emit('glance', { kind: 'alarms' }); // the new alarm on its screen, where it can be changed by touch
+        return { scheduled: item };
       }
       if (name === 'remember_fact') { const fact = store.remember(input.name, input.value); emit('memory_changed', {}); return fact; }
       if (name === 'recall_memory') return { facts: store.memory(input.query) };
@@ -469,6 +485,7 @@ export function createExecutor(store, emit, requestVision, signal, playMusic = n
     if (name === 'weather') {
       const result = await weather(input.location, actionSignal), morph = weatherMorph(result);
       if (morph) emit('expression', { action: morph, agent: true, weather: true });
+      emit('glance', { kind: 'weather', place: string(input.location, 100) }); // the weather screen for that town
       return result;
     }
     if (name === 'home_assistant') return await homeCall(store.config.home, input, actionSignal);

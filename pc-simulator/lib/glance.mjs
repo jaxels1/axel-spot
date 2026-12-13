@@ -28,12 +28,21 @@ const ASKS = [
   ['weather', /^(?:show (?:me )?)?(?:the )?(?:weather|forecast)(?: (?:today|now|for today|this week|for the week|outside))?$|^what(?:'s| is) the (?:weather|forecast)(?: like)?(?: (?:today|now|outside|this week|tomorrow))?$|^how(?:'s| is) the weather(?: (?:today|now|outside))?$|^what(?:'s| is) it like outside$|^(?:do i need|should i (?:take|bring)) an umbrella(?: today)?$/],
   ['calendar', /^(?:show (?:me )?|open )?(?:my |the )?(?:calendar|agenda|schedule)(?: (?:today|for today|tomorrow|(?:for )?(?:this|the|next) (?:week|month)))?$|^what(?:'s| is) (?:on )?(?:my |the )?(?:calendar|agenda|schedule)(?: (?:today|for today|tomorrow|(?:for )?(?:this|the|next) (?:week|month)))?$|^what do i have (?:on )?(?:today|tomorrow|this afternoon|this evening|this week|next week|this month)$|^what(?:'s| is) next on my (?:calendar|schedule)$/],
   ['home', /^(?:show (?:me )?|open )(?:my |the )?(?:home|house|lights|devices|dashboard|switches|smart home)(?: dashboard| controls)?$/],
-  ['alarms', /^(?:open|edit|change) (?:my |the )?alarms?$/],
+  ['alarms', /^(?:open|edit|change|show(?: me)?) (?:my |the )?alarms?(?: clock| list)?$|^alarms?$/],
 ];
 export function glanceCommand(text) {
-  const said = plain(text);
+  // "the weather screen", "go to the calendar", "switch to the rain map page": the same as asking for it.
+  const said = plain(text).replace(/\s+(?:screen|page|view)$/, '').replace(/^(?:go to|switch to|bring up|pull up|put up) (?:the |my )?/, 'show the ');
   for (const [kind, pattern] of ASKS) if (pattern.test(said)) return kind;
   return null;
+}
+
+// "What's the weather in Sunnyvale", "show me the weather in Tokyo", "weather for Paris tomorrow": that town's weather
+// screen and line, without the model. Returns the town, or ''. Today only: "tomorrow" and later go to the model.
+const IN_PLACE = /^(?:show (?:me )?|what(?:'s| is) |how(?:'s| is) )?(?:the )?(?:weather|forecast)(?: like)? (?:in|for|at) ([\p{L}][\p{L} .'-]{1,40}?)(?: (?:today|now|right now))?$/u;
+export function weatherPlace(text) {
+  const town = plain(text).match(IN_PLACE)?.[1]?.trim() || '';
+  return /\b(?:tomorrow|week|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(town) ? '' : town;
 }
 
 // Weather codes (WMO, as Open-Meteo gives them) in a few words and an icon name for the page.
@@ -51,7 +60,7 @@ export function sky(code) {
 
 const FAHRENHEIT = new Set(['US', 'LR', 'MM', 'BS', 'BZ', 'KY', 'PW', 'FM', 'MH']);
 const places = new Map();
-let weatherCache = { key: '', at: 0, data: null };
+const weatherCache = new Map(); // forecasts by place and units, for 10 minutes
 
 /** Where home is: { name, latitude, longitude, country } from the setting, else Home Assistant's location. */
 export async function homePlace(config, signal) {
@@ -72,12 +81,33 @@ export async function homePlace(config, signal) {
   throw new Error('Set your town in Settings (Weather) to see the weather here.');
 }
 
-/** The weather glance: now, 12 hours and 5 days, in the units of home's country unless the setting says otherwise. */
-export async function glanceWeather(config, signal) {
-  const place = await homePlace(config, signal);
-  const units = config.weather?.units === 'f' || (config.weather?.units !== 'c' && FAHRENHEIT.has(place.country)) ? 'f' : 'c';
+/** A town by name, looked up once: { name, latitude, longitude, country }. */
+async function findPlace(name, signal) {
+  const key = String(name).trim().toLowerCase();
+  if (!places.has(key)) {
+    const found = (await json(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: String(name).trim(), count: 1, language: 'en' })}`, { signal })).results?.[0];
+    if (!found) throw new Error(`I couldn't find ${String(name).trim()} on the map.`);
+    if (places.size >= 100) places.delete(places.keys().next().value);
+    places.set(key, { name: found.name, latitude: found.latitude, longitude: found.longitude, country: found.country_code || '', admin1: found.admin1 || '', admin2: found.admin2 || '', admin3: found.admin3 || '' });
+  }
+  return places.get(key);
+}
+
+/**
+ * The weather glance: now, 12 hours and 5 days, in the units of home's country unless the setting says otherwise.
+ * placeName: another town (what the assistant was asked about); away says it is not home, so the screen names it.
+ */
+export async function glanceWeather(config, signal, _now, _view, placeName = '') {
+  let place, home = null, away = false;
+  if (String(placeName || '').trim()) {
+    place = await findPlace(placeName, signal);
+    home = await homePlace(config, signal).catch(() => null);
+    away = !home || Math.abs(home.latitude - place.latitude) + Math.abs(home.longitude - place.longitude) > 0.05;
+  } else place = home = await homePlace(config, signal);
+  const units = config.weather?.units === 'f' || (config.weather?.units !== 'c' && FAHRENHEIT.has((home || place).country)) ? 'f' : 'c';
   const key = `${place.latitude},${place.longitude},${units}`;
-  if (weatherCache.key === key && Date.now() - weatherCache.at < 10 * 60_000) return weatherCache.data;
+  const cached = weatherCache.get(key);
+  if (cached && Date.now() - cached.at < 10 * 60_000) return { ...cached.data, away };
   const params = new URLSearchParams({ latitude: place.latitude, longitude: place.longitude, timezone: 'auto', forecast_days: 6,
     current: 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day,precipitation',
     hourly: 'temperature_2m,weather_code,precipitation_probability,is_day',
@@ -94,13 +124,14 @@ export async function glanceWeather(config, signal) {
   const days = data.daily.time.slice(0, 5).map((date, i) => ({ date, max: Math.round(data.daily.temperature_2m_max[i]), min: Math.round(data.daily.temperature_2m_min[i]),
     icon: sky(data.daily.weather_code[i])[1], rain: data.daily.precipitation_probability_max[i] ?? 0 }));
   const [words, icon] = sky(data.current.weather_code);
-  const result = { place: place.name, units, latitude: place.latitude, longitude: place.longitude,
+  const result = { place: place.name, away, units, latitude: place.latitude, longitude: place.longitude,
     now: { temp: Math.round(data.current.temperature_2m), feels: Math.round(data.current.apparent_temperature), words, icon, day: data.current.is_day === 1,
       wind: Math.round(data.current.wind_speed_10m), windUnit: units === 'f' ? 'mph' : 'km/h', raining: data.current.precipitation > 0 },
     hours, days, sunrise: data.daily.sunrise[0]?.slice(11, 16) || '', sunset: data.daily.sunset[0]?.slice(11, 16) || '', source: 'Open-Meteo' };
   result.alerts = (await Promise.race([alertsSoon, new Promise((r) => setTimeout(r, 4000, null))])) ?? [];
   void alertsSoon.then((alerts) => { result.alerts = alerts; });
-  weatherCache = { key, at: Date.now(), data: result };
+  if (weatherCache.size >= 20) weatherCache.delete(weatherCache.keys().next().value);
+  weatherCache.set(key, { at: Date.now(), data: result });
   return result;
 }
 

@@ -1,7 +1,7 @@
 // Glance screens on the round display (lib/glance.mjs gives their data): weather, the rain map, the calendar and the
 // home's devices. Opened by voice ("show the weather") or by swiping sideways on the face; a sideways swipe moves to the
-// next one and past the last back to the face. A tap on anything that is not a tile closes it, and so does a minute
-// with no touch.
+// next one and past the last back to the face. A tap on anything that is not a tile closes it, and so does half a
+// minute with no touch. The assistant opens them too, as it answers (lib/tools.mjs show_screen, weather, alarms).
 //   weather   the weather outside as a moving sky (weather-sky.mjs) behind one big temperature, the weather in a word
 //             with today's high and low, and one line on rain or snow in the next 12 hours, with those hours as 12
 //             small lights (a warning, when there is one, takes the line's place)
@@ -15,7 +15,10 @@
 import { locale } from './i18n.mjs';
 import { startSky } from './weather-sky.mjs';
 export const ORDER = ['weather', 'radar', 'calendar', 'alarms', 'todo', 'home'];
-const IDLE_MS = 60_000, FRAME_MS = 650, SIZE = 480;
+// Back to the eyes after 30 seconds untouched (90 while an alarm is being changed). The motion: a slide follows the
+// finger and settles like a spring; opening and closing fade over the eyes.
+const IDLE_MS = 30_000, EDIT_IDLE_MS = 90_000, FRAME_MS = 650, SIZE = 480;
+const EASE = 'cubic-bezier(.22, .8, .24, 1)', SLIDE_MS = 380, OPEN_MS = 280, CLOSE_MS = 300, BACK_MS = 260;
 
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -41,7 +44,7 @@ export function soonLine(w) {
 
 /** The weather screen's markup: the sky (started by startSky once it is in the page), the temperature, the weather in
  *  a word with today's high and low, and the line on rain with the next 12 hours as lights (the first one is now). */
-export function weatherMarkup(w, unitMark = '°') {
+export function weatherMarkup(w, unitMark = '°', where = '') {
   const today = w.days?.[0], soon = soonLine(w), words = String(w.now.words || '');
   const strength = /heavy/i.test(words) ? 'heavy' : /drizzle/i.test(words) ? 'light' : 'normal';
   const lights = (w.hours || []).map((h, i) => `<i class="${i === 0 ? 'now' : h.rain >= 50 || WET.has(h.icon) ? (h.icon === 'snow' ? 'snow' : 'wet') : ''}"></i>`).join('');
@@ -50,7 +53,7 @@ export function weatherMarkup(w, unitMark = '°') {
     ? `<div class="g-alert ${esc(alert.level)}" translate="no">⚠ ${esc(alert.event)}${alert.until ? ` · ${esc(new Date(alert.until).toLocaleString(locale(), { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}` : ''}</div>`
     : `<div class="g-soon-words ${soon.kind}">${esc(soon.text)}</div>`;
   return `<canvas class="g-sky" width="${SIZE}" height="${SIZE}" aria-hidden="true" data-sky="${esc(w.now.icon)}" data-day="${w.now.day === false ? 0 : 1}" data-strength="${strength}" data-wind="${Number(w.now.wind) || 0}"></canvas>`
-    + `<div class="g-weather-mid"><div class="g-temp">${esc(w.now.temp)}${unitMark}</div><div class="g-word">${esc(words)}</div>`
+    + `<div class="g-weather-mid${where ? ' with-place' : ''}">${where ? `<div class="g-place">${esc(where)}</div>` : ''}<div class="g-temp">${esc(w.now.temp)}${unitMark}</div><div class="g-word">${esc(words)}</div>`
     + (today ? `<div class="g-hl">${esc(today.max)}° / ${esc(today.min)}°</div>` : '') + '</div>'
     + `<div class="g-soon">${bottom}<div class="g-lights">${lights}</div></div>`;
 }
@@ -175,15 +178,33 @@ export function homeMarkup(h) {
 }
 
 export function createGlance({ element, fetchJson, post, onChange = () => {}, log = () => {} }) {
-  let kind = '', idle = 0, loop = 0, opened = 0, sky = null;
-  const stopSky = () => { sky?.stop(); sky = null; };
-  const close = () => {
-    if (!kind) return;
-    kind = ''; clearTimeout(idle); clearInterval(loop); stopSky();
-    element.hidden = true; element.replaceChildren(); onChange(false);
+  // page: the open screen's own layer inside the round; while one screen slides out and the next in, both are there.
+  let kind = '', idle = 0, loop = 0, opened = 0, sky = null, page = null, place = '';
+  const seen = new Map(); // each screen's last data, shown at once on the next visit while fresh data loads
+  const still = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  // Entering motion fills nothing (it ends where the page rests anyway); leaving motion holds its end until removed.
+  const animate = (target, frames, ms, hold = false) => {
+    if (still() || !target?.animate) return Promise.resolve();
+    return target.animate(frames, { duration: ms, easing: EASE, fill: hold ? 'forwards' : 'none' }).finished.catch(() => {});
   };
-  const touch = () => { clearTimeout(idle); idle = setTimeout(close, IDLE_MS); };
-  function radar(data) {
+  const width = () => element.clientWidth || SIZE;
+  const touch = () => { clearTimeout(idle); idle = setTimeout(() => close(), editing ? EDIT_IDLE_MS : IDLE_MS); };
+  /** Back to the eyes: the screen fades away over them (sliding off to the side after a swipe past the end). */
+  function close(direction = 0, from = 0) {
+    if (!kind) return;
+    kind = ''; clearTimeout(idle); clearInterval(loop);
+    const leaving = page, leavingSky = sky;
+    page = null; sky = null; editing = null;
+    onChange(false);
+    const done = () => { leavingSky?.stop(); leaving?.remove(); if (!kind) { element.hidden = true; element.replaceChildren(); } };
+    if (!leaving) return done();
+    leaving.style.pointerEvents = 'none';
+    void animate(leaving, direction
+      ? [{ transform: `translateX(${from}px)` }, { transform: `translateX(${-direction * width() * 0.6}px)` }]
+      : [{ transform: 'scale(1)' }, { transform: 'scale(.94)' }], CLOSE_MS, true);
+    void animate(element, [{ opacity: 1 }, { opacity: 0 }], CLOSE_MS, true).then(done);
+  }
+  function radar(data, target) {
     const zoom = data.zoom, home = tileOf(data.latitude, data.longitude, zoom);
     // 3 by 3 tiles with home's tile in the middle, moved so home is at the screen's centre.
     const left = SIZE / 2 - 256 - home.px, top = SIZE / 2 - 256 - home.py;
@@ -197,11 +218,11 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
         holder.append(image);
       }
     };
-    element.innerHTML = `<div class="g-map"><div class="g-base"></div><div class="g-home-dot"></div></div><div class="g-radar-time"></div><div class="g-credit">${esc(data.credit)}</div>`;
-    const map = element.querySelector('.g-map');
-    grid(element.querySelector('.g-base'), 'base');
+    target.innerHTML = `<div class="g-map"><div class="g-base"></div><div class="g-home-dot"></div></div><div class="g-radar-time"></div><div class="g-credit">${esc(data.credit)}</div>`;
+    const map = target.querySelector('.g-map');
+    grid(target.querySelector('.g-base'), 'base');
     const layers = data.frames.map((frame) => { const layer = document.createElement('div'); layer.className = 'g-frame'; grid(layer, 'radar', frame.id); map.insertBefore(layer, map.lastChild); return layer; });
-    const label = element.querySelector('.g-radar-time');
+    const label = target.querySelector('.g-radar-time');
     let at = layers.length - 1;
     const show = () => {
       layers.forEach((layer, i) => { layer.style.opacity = i === at ? '.78' : '0'; });
@@ -209,10 +230,11 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
       label.textContent = minutes <= 5 ? 'Now' : `${minutes} min ago`;
     };
     show();
+    clearInterval(loop);
     loop = setInterval(() => { at = (at + 1) % layers.length; show(); }, FRAME_MS);
   }
   let list = '', view = 'day', alarmList = [], editing = null;
-  const alarmsView = () => { element.innerHTML = editing ? alarmEditMarkup(editing) : alarmsMarkup(alarmList); };
+  const alarmsView = () => { if (page && kind === 'alarms') page.innerHTML = editing ? alarmEditMarkup(editing) : alarmsMarkup(alarmList); };
   async function alarmAct(button) {
     const act = button.dataset.act, id = Number(button.dataset.id) || editing?.id || 0;
     if (act === 'add') editing = { id: 0, hour: 7, minute: 0, days: new Set() };
@@ -227,31 +249,75 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
         : act === 'toggle' ? { action: alarmList.find((x) => x.id === id)?.on === false ? 'on' : 'off', id } : { action: act, id };
       button.disabled = true;
       const done = await post('glance/alarm', body).catch((error) => ({ error: error.message }));
-      if (done.alarms) alarmList = done.alarms;
+      if (done.alarms) { alarmList = done.alarms; seen.set('alarms', { alarms: done.alarms }); }
       if (done.error) log(`Alarms · ${done.error}`); else editing = null;
       log(`Alarms · ${act}`);
     }
-    if (kind === 'alarms') alarmsView();
+    touch();
+    alarmsView();
   }
+  const TITLES = { weather: 'Weather', radar: 'Rain map', calendar: 'Calendar', home: 'Home', todo: 'Lists', alarms: 'Alarms' };
+  function render(which, data, target) {
+    if (data.error) { target.innerHTML = `<div class="g-title">${esc(TITLES[which])}</div><div class="g-empty">${esc(data.error)}</div>`; return; }
+    if (which === 'weather') {
+      sky?.stop();
+      target.innerHTML = weatherMarkup(data, '°', place && data.away ? data.place : '');
+      sky = startSky(target.querySelector('.g-sky'));
+    } else if (which === 'radar') radar(data, target);
+    else if (which === 'calendar') target.innerHTML = calendarMarkup(data);
+    else if (which === 'todo') { list = data.list; target.innerHTML = todoMarkup(data); }
+    else if (which === 'alarms') { alarmList = data.alarms || []; if (!editing) alarmsView(); }
+    else target.innerHTML = homeMarkup(data);
+  }
+  /**
+   * Opens a screen. direction: 1 when it comes in from the right (a swipe to the left), -1 from the left, 0 (asked
+   * by voice) fades it up; from: how far the finger had already pulled the old screen (px). place: another town for
+   * the weather (blank: home).
+   */
   async function open(which, options = {}) {
     if (!ORDER.includes(which)) return;
     if (which === 'todo') list = options.list ?? list;
     if (which === 'calendar') view = options.view || (kind === 'calendar' ? view : 'day');
-    clearInterval(loop); stopSky();
+    if (which === 'weather') place = String(options.place || '').slice(0, 100);
+    const direction = Math.sign(options.direction || 0), from = Number(options.from) || 0;
+    for (const running of element.getAnimations?.() || []) running.cancel(); // a screen fading away comes back
+    const wasOpen = Boolean(kind), old = page, oldSky = sky;
+    clearInterval(loop); sky = null;
+    if (which === 'alarms' || kind === 'alarms') editing = null;
     kind = which; opened = performance.now(); touch(); onChange(true);
     element.hidden = false; element.dataset.kind = which;
-    element.innerHTML = '<div class="g-loading">…</div>';
-    const asked = kind;
+    const target = page = document.createElement('div');
+    target.className = 'g-page'; target.dataset.kind = which;
+    element.append(target);
+    if (old) {
+      old.style.pointerEvents = 'none';
+      const gone = direction
+        ? animate(old, [{ transform: `translateX(${from}px)` }, { transform: `translateX(${-direction * width()}px)`, opacity: 0.35 }], SLIDE_MS, true)
+        : animate(old, [{ opacity: 1 }, { opacity: 0 }], OPEN_MS, true);
+      void gone.then(() => { oldSky?.stop(); old.remove(); });
+      void animate(target, direction
+        ? [{ transform: `translateX(${direction * width() + from}px)` }, { transform: 'translateX(0)' }]
+        : [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'scale(1)' }], direction ? SLIDE_MS : OPEN_MS);
+    } else if (!wasOpen) {
+      // Over the eyes: the dark round comes up; after a swipe on the face the screen slides in from that side.
+      void animate(element, [{ opacity: 0 }, { opacity: 1 }], OPEN_MS);
+      void animate(target, direction
+        ? [{ transform: `translateX(${direction * width() * 0.6}px)` }, { transform: 'translateX(0)' }]
+        : [{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }], direction ? SLIDE_MS : OPEN_MS + 80);
+    }
+    const key = which === 'todo' ? `todo:${list}` : which === 'calendar' ? `calendar:${view}` : which === 'weather' ? `weather:${place.toLowerCase()}` : which;
+    const cached = seen.get(key);
+    if (cached) render(which, cached, target); else target.innerHTML = '<div class="g-loading">…</div>';
+    const path = which === 'todo' && list ? `glance/todo?list=${encodeURIComponent(list)}`
+      : which === 'calendar' && view !== 'day' ? `glance/calendar?view=${view}`
+      : which === 'weather' && place ? `glance/weather?place=${encodeURIComponent(place)}` : `glance/${which}`;
     let data;
-    try { data = await fetchJson(which === 'todo' && list ? `glance/todo?list=${encodeURIComponent(list)}` : which === 'calendar' && view !== 'day' ? `glance/calendar?view=${view}` : `glance/${which}`); } catch (error) { data = { error: error.message }; }
-    if (kind !== asked) return;
-    if (data.error) { element.innerHTML = `<div class="g-title">${esc({ weather: 'Weather', radar: 'Rain map', calendar: 'Calendar', home: 'Home', todo: 'Lists', alarms: 'Alarms' }[which])}</div><div class="g-empty">${esc(data.error)}</div>`; return; }
-    if (which === 'weather') { element.innerHTML = weatherMarkup(data); sky = startSky(element.querySelector('.g-sky')); }
-    else if (which === 'radar') radar(data);
-    else if (which === 'calendar') element.innerHTML = calendarMarkup(data);
-    else if (which === 'todo') { list = data.list; element.innerHTML = todoMarkup(data); }
-    else if (which === 'alarms') { alarmList = data.alarms || []; editing = null; alarmsView(); }
-    else element.innerHTML = homeMarkup(data);
+    try { data = await fetchJson(path); } catch (error) { data = { error: error.message }; }
+    if (page !== target) return;
+    if (data.error && cached) return; // keep what was shown rather than an error over it
+    if (!data.error) seen.set(key, data);
+    if (cached && JSON.stringify(cached) === JSON.stringify(data)) return;
+    render(which, data, target);
     log(`Glance · ${which}`);
   }
   let swiped = 0;
@@ -287,20 +353,41 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     if (done.error) { tile.classList.toggle('on'); log(`Home · ${done.error}`); return; }
     setTimeout(() => { if (kind === 'home') void open('home'); }, 700);
   });
-  // A sideways swipe on the open screen moves along; past the ends, back to the face.
-  let start = null;
-  element.addEventListener('pointerdown', (event) => { start = { x: event.clientX, y: event.clientY }; touch(); });
-  element.addEventListener('pointerup', (event) => {
-    if (!start) return;
-    const box = element.getBoundingClientRect(), scale = SIZE / (box.width || SIZE);
-    const dx = (event.clientX - start.x) * scale, dy = (event.clientY - start.y) * scale; start = null;
-    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.4) { event.stopPropagation(); swiped = performance.now(); swipe(dx < 0 ? 1 : -1); }
+  // A sideways drag pulls the open screen with the finger; let go far or fast enough and the next one slides in (past
+  // the ends, back to the eyes), else it springs back.
+  let drag = null;
+  const scaleOf = () => SIZE / (element.getBoundingClientRect().width || SIZE);
+  element.addEventListener('pointerdown', (event) => { drag = { x: event.clientX, y: event.clientY, id: event.pointerId, at: event.timeStamp, dx: 0, speed: 0, moved: false }; touch(); });
+  element.addEventListener('pointermove', (event) => {
+    if (!drag || drag.id !== event.pointerId || !page) return;
+    const scale = scaleOf(), dx = (event.clientX - drag.x) * scale, dy = (event.clientY - drag.y) * scale;
+    if (!drag.moved) {
+      if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      drag.moved = true;
+      try { element.setPointerCapture(event.pointerId); } catch {}
+    }
+    const dt = Math.max(8, event.timeStamp - drag.at);
+    drag.speed = 0.6 * ((dx - drag.dx) / dt) + 0.4 * drag.speed; drag.dx = dx; drag.at = event.timeStamp;
+    page.style.transform = `translateX(${dx / scale}px)`;
   });
-  function swipe(direction) {
-    const i = ORDER.indexOf(kind) + direction;
-    if (!kind) return void open(direction > 0 ? ORDER[0] : ORDER[ORDER.length - 1]);
-    if (i < 0 || i >= ORDER.length) return close();
-    void open(ORDER[i]);
+  function letGo(event, cancelled) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const gesture = drag; drag = null;
+    if (!gesture.moved || !page) return;
+    event.stopPropagation(); swiped = performance.now();
+    const from = gesture.dx / scaleOf(), target = page;
+    target.style.transform = '';
+    const fresh = event.timeStamp - gesture.at < 90, fling = fresh && Math.abs(gesture.speed) > 0.55 && Math.sign(gesture.speed) === Math.sign(gesture.dx);
+    if (!cancelled && (Math.abs(gesture.dx) > 90 || (fling && Math.abs(gesture.dx) > 24))) swipe(gesture.dx < 0 ? 1 : -1, from);
+    else void animate(target, [{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }], BACK_MS);
   }
-  return { open, close, swipe, get kind() { return kind; }, get editing() { return Boolean(editing); } };
+  element.addEventListener('pointerup', (event) => letGo(event, false));
+  element.addEventListener('pointercancel', (event) => letGo(event, true));
+  function swipe(direction, from = 0) {
+    if (!kind) return void open(direction > 0 ? ORDER[0] : ORDER[ORDER.length - 1], { direction });
+    const i = ORDER.indexOf(kind) + direction;
+    if (i < 0 || i >= ORDER.length) return close(direction, from);
+    void open(ORDER[i], { direction, from });
+  }
+  return { open, close: () => close(), swipe, get kind() { return kind; }, get editing() { return Boolean(editing); } };
 }

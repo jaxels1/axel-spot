@@ -14,8 +14,11 @@ const kept = new Map(); // url → { at, data }
 async function read(url, signal) {
   const known = kept.get(url);
   if (known && Date.now() - known.at < KEEP_MS) return known.data;
-  const response = await fetch(url, { headers: { accept: 'application/geo+json, application/json', 'user-agent': 'jaxels home speaker' },
+  const ask = () => fetch(url, { headers: { accept: 'application/geo+json, application/json', 'user-agent': 'jaxels home speaker' },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS) });
+  let response = await ask();
+  // MeteoAlarm answers 500 now and then (2 of 12 in a row on Dec 12 2026) and fine a moment later: one more try.
+  if (response.status >= 500) { await new Promise((done) => setTimeout(done, 500)); response = await ask(); }
   if (!response.ok) throw new Error(`${new URL(url).hostname} answered ${response.status}`);
   const text = await response.text();
   if (text.length > MAX_BYTES) throw new Error('the warnings were too large');

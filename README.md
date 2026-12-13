@@ -10,7 +10,7 @@ buttons and updates itself from this repository's releases.
 - **Releases:** each one carries `jaxels-spot.apk` and `jaxels-spot.json` (read by the Spot's updater), the TWRP flash
   zip, the uninstall zip and the third-party notices.
 
-**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.8 (beta).
+**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.9 (beta).
 
 ## In use
 
@@ -33,7 +33,7 @@ The Spot's round screen, from the simulator (the same page the Spot runs), and t
 - **Baby monitor:** a paired phone listens to the room live. It is off until you turn it on, and the Spot shows when someone is listening.
 - **Alarms and timers:** ramping alarms, snooze by voice, repeating alarms, your own sounds and a set loudness. Say "skip tomorrow’s alarm" to skip one morning. Say "turn off my alarms" before a trip: they're kept, and "turn my alarms back on" brings them back. Swipe to the alarms screen, or say "show my alarms", to add, change, skip, switch off or delete them by touch.
 - **Night:** a night clock in 4 styles (sleeping eyes, deep red, tonight's moon, hands) with automatic brightness from the light sensor, and a sunrise before an alarm (off, 10, 20 or 30 minutes).
-- **Screens:** swipe for the weather, a moving sky for each kind of weather with when rain or snow comes (and official warnings from the US weather service and MeteoAlarm in Europe), a rain map, your calendar by day, week or month (Home Assistant or any iCal link), your to-do and shopping lists, and your home by room. Also a music player with lyrics, and cameras by voice.
+- **Screens:** swipe for the weather, a moving sky for each kind of weather with when rain or snow comes (and official warnings from the US weather service and MeteoAlarm in Europe), a rain map, your calendar by day, week or month (Home Assistant or any iCal link), your to-do and shopping lists, and your home by room. The screens follow your finger as you swipe and slide from one to the next, and go back to the eyes after half a minute untouched. The assistant opens them as it answers: ask "what's the weather in Sunnyvale?" and Sunnyvale's weather comes up, set an alarm and the alarms screen shows it, or just say "show the calendar". Also a music player with lyrics, and cameras by voice.
 - **Photo frame:** photos from your phone, Immich albums or Home Assistant's media folders fade behind the time when the Spot sits idle, or when you say "show my photos". Press and hold a photo to hide it or its folder. About once an hour, "On this day" shows photos taken on today's date in earlier years.
 - **Lists by voice:** "add milk and eggs to the shopping list", "what's on my to-do list". Kept on the Spot, or in Home Assistant's to-do lists.
 - **Look:** 14 eye colours ("make your eyes purple") and 13 fonts for the clock and screens, all built into the Spot.

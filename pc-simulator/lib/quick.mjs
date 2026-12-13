@@ -191,6 +191,13 @@ export function confirmation(calls, results, now = new Date()) {
   // A recipe's steps shown (show_steps): its first step is said at once.
   const shown = calls.filter((call) => call.name === 'show_steps');
   if (shown.length === 1 && calls.every((call) => call === shown[0] || FACE.has(call.name))) return results[calls.indexOf(shown[0])]?.result?.say || null;
+  // A screen shown (show_screen) and nothing else: said in a few words at once.
+  const screens = calls.filter((call) => call.name === 'show_screen');
+  if (screens.length === 1 && calls.every((call) => call === screens[0] || FACE.has(call.name))) {
+    const result = results[calls.indexOf(screens[0])]?.result || {};
+    return { weather: "Here's the weather.", radar: "Here's the rain map.", calendar: "Here's your calendar.", alarms: 'Here are your alarms.',
+      todo: "Here's your list.", home: "Here's your home.", face: 'Okay.' }[result.shown] || null;
+  }
   // The volume set, or "Shut down?" asked (lib/device.mjs): said at once too.
   const own = calls.filter((call) => call.name === 'set_volume' || call.name === 'power');
   if (own.length === 1 && calls.every((call) => own.includes(call) || FACE.has(call.name))) {

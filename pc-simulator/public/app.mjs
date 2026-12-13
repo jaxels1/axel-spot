@@ -865,7 +865,7 @@ function receive(event) {
     case 'monitor': monitorListeners(Number(data.listeners) || 0); break;
     case 'sounds': state.sounds = data.sounds || []; state.hasAlarmSound = state.sounds.includes('alarm'); loadOwnSounds(); break;
     case 'photos': if (!remote) { photosAsked = data.show === true; if (!photosAsked) photoFrame?.hide(); lastInteraction = performance.now(); updateFace(true); } break;
-    case 'glance': if (!remote) { if (data.kind) void glance?.open(data.kind, { list: data.list, view: data.view }); else glance?.close(); } break;
+    case 'glance': if (!remote) { if (data.kind) void glance?.open(data.kind, { list: data.list, view: data.view, place: data.place }); else glance?.close(); } break;
     // Home Assistant's Announce (lib/ha-mqtt.mjs): the chime, then the words in jaxels' voice.
     // From the ESPHome device (lib/esphome.mjs) it may come as Home Assistant's own recording (data), and the brain is
     // told once it has been heard (id), which Home Assistant waits for.

@@ -39,7 +39,7 @@ import { createElsewhere, elsewhereCommand } from './lib/elsewhere.mjs';
 import { createPhotoStore, framePhotos, homeFolderList, homePhoto, homePhotoFolder, immichPhoto, photosCommand } from './lib/photos.mjs';
 import { applyTodo, homeTodo, homeTodoApply, homeTodoItems, tickTodo, todoCommand } from './lib/todo.mjs';
 import { listReply, routineCommand, sayStep, taughtReply, withRoutine } from './lib/routines.mjs';
-import { calendarLine, calendarView, glanceCalendar, glanceCommand, glanceHome, glanceRadar, glanceTile, glanceToggle, glanceWeather, weatherLine } from './lib/glance.mjs';
+import { calendarLine, calendarView, glanceCalendar, glanceCommand, weatherPlace, glanceHome, glanceRadar, glanceTile, glanceToggle, glanceWeather, weatherLine } from './lib/glance.mjs';
 import { createAirplay } from './lib/airplay.mjs';
 import { createMdns } from './lib/mdns.mjs';
 import { createEsphome } from './lib/esphome.mjs';
@@ -1074,9 +1074,9 @@ async function turn(session, input) {
       } catch (error) { quick.reply = message(error); }
     }
     if (quick.glance) {
-      emit('glance', { kind: quick.glance, view: quick.view });
+      emit('glance', { kind: quick.glance, view: quick.view, ...(quick.place ? { place: quick.place } : {}) });
       try {
-        if (quick.glance === 'weather') quick.reply = weatherLine(await glanceWeather(config, signal));
+        if (quick.glance === 'weather') quick.reply = weatherLine(await glanceWeather(config, signal, new Date(), 'day', quick.place || ''));
         else if (quick.glance === 'calendar') quick.reply = calendarLine(await glanceCalendar(config, signal, new Date(), quick.view || 'day'));
         else if (quick.glance === 'alarms') quick.reply ||= 'Here are your alarms.';
         else quick.reply = quick.glance === 'radar' ? "Here's the rain map." : "Here's your home.";
@@ -1179,6 +1179,7 @@ async function turn(session, input) {
       // Weather and the rain map need a place (a town in Settings, or Home Assistant's home): without one the assistant
       // answers as before (it asks which city, or searches), rather than "set your town".
       if (!quick) { const kind = glanceCommand(command); if (kind && (!['weather', 'radar'].includes(kind) || config.weather?.place || homeReady(config.home))) quick = { glance: kind, ...(kind === 'calendar' ? { view: calendarView(command) } : {}) }; }
+      if (!quick) { const town = weatherPlace(command); if (town) quick = { glance: 'weather', place: town }; }
       if (!quick && homeReady(config.home) && homeKind(command)) quick = await homeQuick(command);
       if (quick) { thinking.abort(); return true; }
       emit('state', { state: 'thinking' });
@@ -1592,7 +1593,7 @@ async function api(request, response, url) {
   const glance = /^\/api\/glance\/(weather|radar|calendar|home)$/.exec(url.pathname);
   if (request.method === 'GET' && glance) {
     const read = { weather: glanceWeather, radar: glanceRadar, calendar: glanceCalendar, home: glanceHome }[glance[1]];
-    try { return json(response, 200, await read(store.config, AbortSignal.timeout(12_000), new Date(), ['week', 'month'].includes(url.searchParams.get('view')) ? url.searchParams.get('view') : 'day')); }
+    try { return json(response, 200, await read(store.config, AbortSignal.timeout(12_000), new Date(), ['week', 'month'].includes(url.searchParams.get('view')) ? url.searchParams.get('view') : 'day', string(url.searchParams.get('place') || '', 100))); }
     catch (error) { return json(response, 200, { error: message(error) }); }
   }
   const tile = /^\/api\/glance\/tile\/(base|radar)\/(?:([a-f0-9]{6,40})\/)?(\d{1,2})\/(\d{1,4})\/(\d{1,4})$/.exec(url.pathname);
