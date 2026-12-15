@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Axel Installer · mockups</title>
+<style>
+  :root { --g: #3cff9a; --b: #3aa0ff; --text: #e6eef2; --dim: #7d8f99; --line: #172128; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+  .switch { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; gap: 6px; background: #0b1013; border: 1px solid #1d2a31; border-radius: 999px; padding: 4px; font-size: 13px; }
+  .switch button { white-space: nowrap; background: none; border: 0; color: var(--dim); padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; }
+  .switch button.on { background: #1a262d; color: var(--text); }
+  .switch .sep { width: 1px; background: #1d2a31; margin: 4px 2px; }
+  .mock { position: absolute; inset: 0; display: none; overflow: auto; }
+  .mock.on { display: block; }
+  .btn { border: 0; border-radius: 999px; padding: 11px 26px; font: 600 15px system-ui, sans-serif; cursor: pointer; color: #001a10; background: linear-gradient(90deg, var(--g), var(--b)); box-shadow: 0 0 24px #3cff9a40; }
+  .files { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .file { font-size: 13px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; display: flex; gap: 8px; align-items: center; }
+  .file i { width: 7px; height: 7px; border-radius: 50%; background: #2a3940; }
+  .file.ok { color: var(--text); } .file.ok i { background: var(--g); box-shadow: 0 0 8px var(--g); }
+  .file a { color: var(--b); text-decoration: none; }
+  .fine { color: #4d5d66; font-size: 12px; text-align: center; }
+
+  /* A · LED: the status is written on the same subpixel display as the logo */
+  #A { background: #000; }
+  #A .wrap { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding: 70px 20px 40px; }
+  #A canvas.led { max-width: 94vw; display: block; }
+  #A .sub { color: var(--dim); font-size: 16px; min-height: 24px; text-align: center; }
+  #A .bar { width: min(560px, 80vw); height: 14px; display: none; }
+  #A.installing .bar { display: block; } #A.installing .btn { display: none; }
+
+  /* B · The Spot: the page is the Spot's own round screen, with Axel's eyes */
+  #B { background: radial-gradient(circle at 50% 38%, #071016 0, #000 60%); }
+  #B .wrap { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 70px 20px 40px; }
+  #B .spot { width: 340px; height: 340px; border-radius: 50%; background: #000; position: relative; box-shadow: 0 0 0 14px #0c0f11, 0 0 0 15px #1e262b, 0 30px 80px #000, 0 0 120px #0a2a2a; }
+  #B svg.ring { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); transform: rotate(-90deg); }
+  #B .ring circle { fill: none; stroke-width: 4; stroke-linecap: round; }
+  #B .eyes { position: absolute; left: 50%; top: 50%; display: flex; gap: 56px; transform: translate(-50%, -50%); transition: transform .5s cubic-bezier(.22,.8,.24,1); }
+  #B .eye { width: 54px; height: 96px; border-radius: 27px; background: linear-gradient(180deg, var(--g), var(--b)); box-shadow: 0 0 26px #3cff9a90; transition: height .35s cubic-bezier(.22,.8,.24,1), border-radius .35s, transform .35s; }
+  #B.idle .eye { height: 8px; border-radius: 4px; transform: translateY(30px); }
+  #B.done .eye { height: 46px; border-radius: 46px 46px 8px 8px; }
+  #B h1 { margin: 6px 0 0; font-size: 30px; font-weight: 600; letter-spacing: -.01em; text-align: center; }
+  #B .sub { color: var(--dim); margin-top: -12px; text-align: center; }
+
+  /* C · Quiet: plain type and a step rail (the safe option) */
+  #C { background: #050607; }
+  #C .wrap { max-width: 620px; margin: 0 auto; padding: 110px 24px 40px; }
+  #C .logo { display: block; margin-bottom: 64px; }
+  #C .rail { display: flex; gap: 8px; margin-bottom: 26px; }
+  #C .rail span { flex: 1; height: 3px; border-radius: 2px; background: #1a2329; position: relative; overflow: hidden; }
+  #C .rail span.on::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--g), var(--b)); }
+  #C .step { color: var(--dim); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  #C h1 { font-size: 46px; line-height: 1.1; margin: 8px 0 12px; font-weight: 650; letter-spacing: -.02em; }
+  #C .sub { color: var(--dim); font-size: 17px; margin-bottom: 30px; }
+  #C .files { justify-content: flex-start; margin-top: 70px; }
+  #C .fine { text-align: left; margin-top: 18px; }
+  #C .pct { font: 600 15px ui-monospace, monospace; color: var(--g); }
+</style>
+</head>
+<body>
+<div class="switch">
+  <button data-mock="A" class="on">A · LED</button><button data-mock="B">B · The Spot</button><button data-mock="C">C · Quiet</button>
+  <span class="sep"></span>
+  <button data-state="idle" class="on">Not connected</button><button data-state="twrp">TWRP</button><button data-state="installing">Installing</button><button data-state="done">Done</button>
+</div>
+
+<section class="mock on" id="A"><div class="wrap">
+  <canvas class="led" id="led"></canvas>
+  <div class="sub" id="a-sub"></div>
+  <canvas class="bar" id="a-bar"></canvas>
+  <button class="btn" id="a-btn"></button>
+  <div class="files" id="a-files"></div>
+  <div class="fine">Runs in your browser. Files stay on this computer.</div>
+</div></section>
+
+<section class="mock" id="B"><div class="wrap">
+  <div class="spot"><svg class="ring" viewBox="0 0 100 100"><defs><linearGradient id="rg"><stop offset="0" stop-color="#3cff9a"/><stop offset="1" stop-color="#3aa0ff"/></linearGradient></defs>
+    <circle cx="50" cy="50" r="48" stroke="#0f1a1f"/><circle id="b-arc" cx="50" cy="50" r="48" stroke="url(#rg)" stroke-dasharray="0 302"/></svg>
+    <div class="eyes" id="b-eyes"><div class="eye"></div><div class="eye"></div></div></div>
+  <h1 id="b-title"></h1><div class="sub" id="b-sub"></div>
+  <button class="btn" id="b-btn"></button>
+  <div class="files" id="b-files"></div>
+  <div class="fine">Runs in your browser. Files stay on this computer.</div>
+</div></section>
+
+<section class="mock" id="C"><div class="wrap">
+  <canvas class="logo" id="c-logo"></canvas>
+  <div class="rail" id="c-rail"><span></span><span></span><span></span></div>
+  <div class="step" id="c-step"></div>
+  <h1 id="c-title"></h1><div class="sub" id="c-sub"></div>
+  <button class="btn" id="c-btn"></button>
+  <div class="files" id="c-files"></div>
+  <div class="fine">Runs in your browser. Files stay on this computer.</div>
+</div></section>
+
+<script>
+const STATES = {
+  idle:       { led: 'PLUG IN', title: 'Plug in your Spot', sub: 'Start it in fastboot or TWRP, then connect.', btn: 'Connect', step: 1, files: [1, 0, 0] },
+  twrp:       { led: 'READY', title: 'Ready to install', sub: 'TWRP connected. Update Axel keeps everything.', btn: 'Install', step: 3, files: [1, 0, 0] },
+  installing: { led: 'INSTALL', title: 'Installing Axel', sub: 'Copying to the Spot', btn: '', step: 3, files: [1, 0, 0] },
+  done:       { led: 'DONE', title: 'Done', sub: 'The Spot is restarting.', btn: '', step: 3, files: [1, 0, 0] },
+};
+const FILES = [['Axel 0.5.10', ''], ['LineageOS 18.1', 'Download'], ['Unlock tool', 'XDA']];
+let mock = 'A', state = 'idle', part = 0;
+
+// The logo's display: cells of three subpixel bars (red dark, green and blue lit), with a bloom.
+function ledText(canvas, text, { cols = 0, rows = 13, cell = 9, lit = 1, seed = 0, flip = 0 } = {}) {
+  const t = document.createElement('canvas'), tc = t.getContext('2d');
+  tc.font = `700 ${rows}px "Segoe UI", system-ui, sans-serif`;
+  const w = cols || Math.ceil(tc.measureText(text).width) + 2;
+  t.width = w; t.height = rows + 2;
+  tc.font = `700 ${rows}px "Segoe UI", system-ui, sans-serif`; tc.textBaseline = 'top'; tc.fillStyle = '#fff'; tc.fillText(text, 1, 0);
+  const full = tc.getImageData(0, 0, w, rows + 2).data, dpr = devicePixelRatio || 1;
+  let top = rows + 2, bottom = 0;
+  for (let y = 0; y < rows + 2; y++) for (let x = 0; x < w; x++) if (full[(y * w + x) * 4 + 3] > 110) { top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  top = Math.max(0, top - 1); bottom = Math.min(rows + 1, bottom + 1);
+  const H = bottom - top + 1, px = tc.getImageData(0, top, w, H).data;
+  rows = H - 2;
+  canvas.width = w * cell * dpr; canvas.height = H * cell * dpr; canvas.style.width = `${w * cell}px`;
+  const c = canvas.getContext('2d'); c.scale(dpr, dpr);
+  const draw = (glow) => {
+    for (let y = 0; y < rows + 2; y++) for (let x = 0; x < w; x++) {
+      const on = px[(y * w + x) * 4 + 3] > 110, k = ((x * 31 + y * 17 + seed) % 97) / 97;
+      const shown = on && (flip >= 1 || k < flip) ? lit : 0;
+      const X = x * cell, Y = y * cell, bw = cell * .22, bh = cell * .84, gap = cell / 3;
+      if (glow && !shown) continue;
+      c.fillStyle = shown ? '#3cff9a' : '#07180f'; c.globalAlpha = shown ? .8 + .2 * k : 1; c.fillRect(X + gap + .5, Y + .7, bw, bh);
+      c.fillStyle = shown ? '#3aa0ff' : '#070f1d'; c.fillRect(X + 2 * gap + .5, Y + .7, bw, bh);
+      c.fillStyle = '#1c0706'; c.globalAlpha = 1; c.fillRect(X + .5, Y + .7, bw, bh);
+    }
+  };
+  c.clearRect(0, 0, canvas.width, canvas.height);
+  draw(false); c.filter = 'blur(5px)'; c.globalAlpha = .7; draw(true); c.filter = 'none'; c.globalAlpha = 1;
+}
+function ledBar(canvas, part) {
+  const cols = 62, cell = 9, dpr = devicePixelRatio || 1, c = canvas.getContext('2d');
+  canvas.width = cols * cell * dpr; canvas.height = cell * 1.6 * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (let x = 0; x < cols; x++) {
+    const on = x / cols < part, X = x * cell, gap = cell / 3;
+    c.fillStyle = '#1c0706'; c.fillRect(X + .5, 1, cell * .22, cell * 1.3);
+    c.fillStyle = on ? '#3cff9a' : '#07180f'; c.fillRect(X + gap + .5, 1, cell * .22, cell * 1.3);
+    c.fillStyle = on ? '#3aa0ff' : '#070f1d'; c.fillRect(X + 2 * gap + .5, 1, cell * .22, cell * 1.3);
+  }
+}
+function files(id) {
+  document.getElementById(id).innerHTML = FILES.map(([n, link], i) => `<span class="file ${STATES[state].files[i] ? 'ok' : ''}"><i></i>${n}${STATES[state].files[i] || !link ? '' : ` <a href="#">${link}</a>`}</span>`).join('');
+}
+let flipStart = 0;
+function render() {
+  const s = STATES[state], $ = (id) => document.getElementById(id);
+  for (const m of 'ABC') { $(m).className = `mock ${m === mock ? 'on' : ''} ${state}`; }
+  const pct = state === 'installing' ? ` ${Math.round(part * 100)}%` : '';
+  // A
+  $('a-sub').textContent = s.sub + pct; $('a-btn').textContent = s.btn; $('a-btn').style.display = s.btn ? '' : 'none'; ledBar($('a-bar'), part); files('a-files');
+  // B
+  $('b-title').textContent = s.title; $('b-sub').textContent = s.sub + pct; $('b-btn').textContent = s.btn; $('b-btn').style.display = s.btn ? '' : 'none'; files('b-files');
+  const arc = state === 'installing' ? part : state === 'done' ? 1 : 0; $('b-arc').setAttribute('stroke-dasharray', `${arc * 301.6} 302`);
+  // C
+  $('c-step').textContent = `Step ${s.step} of 3 · ${['Connect', 'Unlock', 'Install'][s.step - 1]}`;
+  [...$('c-rail').children].forEach((el, i) => el.classList.toggle('on', i < s.step - (state === 'done' ? 0 : 1) || (i === s.step - 1 && state === 'done')));
+  $('c-title').textContent = s.title; $('c-sub').innerHTML = s.sub + (pct ? ` <span class="pct">${pct.trim()}</span>` : ''); $('c-btn').textContent = s.btn; $('c-btn').style.display = s.btn ? '' : 'none'; files('c-files');
+}
+function frame(now) {
+  const s = STATES[state];
+  ledText(document.getElementById('led'), s.led, { rows: 13, cell: 9, seed: 7, flip: Math.min(1, (now - flipStart) / 700) });
+  if (state === 'installing') { part = (part + .0016) % 1; render(); }
+  // B: the eyes look around a little when idle-awake, and down at the button when there is one.
+  const t = now / 1000, eyes = document.getElementById('b-eyes');
+  const look = state === 'idle' ? 0 : state === 'installing' ? Math.sin(t * 1.3) * 14 : state === 'done' ? 0 : Math.sin(t * .6) * 8;
+  eyes.style.transform = `translate(calc(-50% + ${look}px), calc(-50% + ${state === 'twrp' ? 18 : 0}px))`;
+  requestAnimationFrame(frame);
+}
+ledText(document.getElementById('c-logo'), 'axel', { rows: 13, cell: 3.2, flip: 1 });
+for (const b of document.querySelectorAll('[data-mock]')) b.onclick = () => { mock = b.dataset.mock; document.querySelectorAll('[data-mock]').forEach((x) => x.classList.toggle('on', x === b)); render(); };
+for (const b of document.querySelectorAll('[data-state]')) b.onclick = () => { state = b.dataset.state; part = state === 'installing' ? .2 : 0; flipStart = performance.now(); document.querySelectorAll('[data-state]').forEach((x) => x.classList.toggle('on', x === b)); render(); };
+render(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

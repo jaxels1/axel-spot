@@ -258,6 +258,21 @@ export function installCompanion({ state, api, note, log, audio, onExpression, s
   }
   $('check-all').onclick = () => { void checkEverything(); };
 
+  // ---- Report a problem: the brain writes it (lib/report.mjs), the tester reads and copies it ------------------------
+  $('report-make').onclick = async () => {
+    $('report-make').disabled = true; note('Writing…', false, 'report-result');
+    try {
+      const { text } = await api('report');
+      $('report-text').value = text; $('report-text').hidden = false; $('report-copy').hidden = false; $('report-open').hidden = false;
+      note('Read it through, then copy it into a new issue. Add what you did and what happened.', false, 'report-result');
+    } catch (error) { note(error.message, true, 'report-result'); }
+    finally { $('report-make').disabled = false; }
+  };
+  $('report-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText($('report-text').value); note('Copied.', false, 'report-result'); }
+    catch { $('report-text').select(); note('Selected: copy it with your phone\'s Copy.', false, 'report-result'); }
+  };
+
   /** The Advanced forms show the detailed settings as they are now. */
   function fillAdvanced() {
     const c = state.settings;

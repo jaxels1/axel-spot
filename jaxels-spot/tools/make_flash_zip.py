@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_apk import EPOCH, PACKAGE, ROOT, fail, sdk_tools  # noqa: E402
+from build_apk import EPOCH, PACKAGE, ROOT, WORK, fail, run, sdk_tools  # noqa: E402
 
 INSTALLER = ROOT / 'installer'
 DIST = ROOT / 'dist'
@@ -24,7 +24,8 @@ BOOT = ROOT / 'build' / 'bootanimation'
 # Every permission the launcher asks for must be classified here. Privileged ones go in the privapp whitelist: Android 11
 # refuses to boot (ro.control_privapp_permissions=enforce) if a privileged app asks for one that is not whitelisted.
 PRIVILEGED = {'INSTALL_PACKAGES', 'REBOOT', 'SHUTDOWN', 'STATUS_BAR', 'WRITE_SECURE_SETTINGS', 'START_ACTIVITIES_FROM_BACKGROUND',
-              'SET_TIME'}
+              'SET_TIME', 'BLUETOOTH_PRIVILEGED',
+              'CHANGE_COMPONENT_ENABLED_STATE'}  # BLUETOOTH_PRIVILEGED: making the Spot discoverable and accepting pairing
 RUNTIME = {'RECORD_AUDIO', 'CAMERA', 'ACCESS_FINE_LOCATION'}  # granted at first boot by default-permissions (location: the Wi-Fi picker's list)
 ORDINARY = {'INTERNET', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'MODIFY_AUDIO_SETTINGS', 'WAKE_LOCK',
             'FOREGROUND_SERVICE', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'CHANGE_WIFI_STATE',
@@ -68,6 +69,27 @@ def xml_files(names):
     }
 
 
+def bluetooth_overlay():
+    """installer/bluetooth-overlay as a signed resource overlay APK (signed with the release key; any key works for an
+    overlay on the product partition)."""
+    tools, build = sdk_tools(), ROOT / 'build' / 'bluetooth-overlay'
+    src = INSTALLER / 'bluetooth-overlay'
+    ks = WORK / 'spot-signing' / 'jaxels-spot.p12'
+    password = ks.with_name(ks.stem + '-password.txt')
+    if not ks.exists() or not password.exists():
+        fail(f'release key not found at {ks}')
+    build.mkdir(parents=True, exist_ok=True)
+    for old in build.glob('*'):
+        old.unlink()
+    run(tools['aapt2'], 'compile', '--dir', src / 'res', '-o', build / 'res.zip')
+    run(tools['aapt2'], 'link', '-I', tools['android.jar'], '--manifest', src / 'AndroidManifest.xml',
+        '--min-sdk-version', 30, '--target-sdk-version', 30, '-o', build / 'unsigned.apk', build / 'res.zip')
+    run(tools['zipalign'], '-p', '-f', 4, build / 'unsigned.apk', build / 'aligned.apk')
+    run(tools['apksigner'], 'sign', '--ks', ks, '--ks-key-alias', 'jaxels', '--ks-pass', f'file:{password}',
+        '--min-sdk-version', 30, '--v4-signing-enabled', 'false', '--out', build / 'AxelBluetooth.apk', build / 'aligned.apk')
+    return build / 'AxelBluetooth.apk'
+
+
 def bootanimation():
     desc = BOOT / 'desc.txt'
     if not desc.exists():
@@ -101,6 +123,7 @@ def main():
     version = json.loads((DIST / 'jaxels-spot.json').read_text(encoding='utf-8'))['versionName']
     names = permissions(apk)
     anim = bootanimation()
+    overlay = bluetooth_overlay()
 
     flash = DIST / f'jaxels-spot-flash-{version}.zip'
     with zipfile.ZipFile(apk) as src, zipfile.ZipFile(flash, 'w') as z:
@@ -119,6 +142,7 @@ def main():
         z.writestr(entry('files/bluetooth.patch'), lf(INSTALLER / 'bluetooth.patch'))
         z.writestr(entry('files/bluetooth-vendor.patch'), lf(INSTALLER / 'bluetooth-vendor.patch'))
         z.writestr(entry('files/android.hardware.bluetooth_le.xml'), lf(INSTALLER / 'android.hardware.bluetooth_le.xml'))
+        z.writestr(entry('files/AxelBluetooth.apk', False), overlay.read_bytes())
 
     uninstall = DIST / 'jaxels-spot-uninstall.zip'
     with zipfile.ZipFile(uninstall, 'w') as z:

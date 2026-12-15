@@ -2,13 +2,14 @@
 // and asks for more songs like the last one when the queue runs low. It gets quieter while jaxels listens, talks or
 // rings (duck), and tells jaxels what is playing, for "what's playing" and for pause, skip and stop.
 const DUCK_MS = 250;
-// Sources that play one endless stream the brain gets from elsewhere: Spotify Connect and AirPlay.
-const LIVE = new Set(['spotify', 'airplay', 'snapcast']);
+// Sources that play one endless stream the brain gets from elsewhere: Spotify Connect and AirPlay. A phone on Bluetooth
+// (the Spot as a Bluetooth speaker) plays through Android's Bluetooth app, not this page: it is shown and controlled here.
+const LIVE = new Set(['spotify', 'airplay', 'snapcast', 'bluetooth']);
 const live = (track) => LIVE.has(track?.source);
 
 export class MusicPlayer {
-  constructor({ api, log, note, level, onTrack = () => {}, snapcast = null }) {
-    this.snapcast = snapcast; this.api = api; this.log = log; this.note = note; this.level = level; this.onTrack = onTrack;
+  constructor({ api, log, note, level, full = level, onTrack = () => {}, snapcast = null, bluetooth = () => {} }) {
+    this.snapcast = snapcast; this.bluetoothControl = bluetooth; this.full = full; this.btDucked = false; this.api = api; this.log = log; this.note = note; this.level = level; this.onTrack = onTrack;
     this.queue = []; this.index = -1; this.errors = 0; this.refilling = false; this.paused = false; this.repeat = false;
     this.element = null; this.ramp = 0; this.pausedAt = 0; this.retried = ''; this.handled = ''; this.retry = 0;
     this.onChange = () => {}; this.onProgress = () => {}; this.onState = () => {};
@@ -31,6 +32,8 @@ export class MusicPlayer {
   airplay(event) { this.live({ ...event, source: 'airplay' }); }
   /** Snapcast (lib/snapcast.mjs, public/snapcast.mjs): the same, with its sound timed on the page. */
   snapcastEvent(event) { this.live({ ...event, source: 'snapcast' }); }
+  /** A phone on Bluetooth (BtSpeaker.java): its song and whether it plays; the sound never comes through this page. */
+  bluetooth(event) { this.live({ ...event, source: 'bluetooth' }); }
   live({ action, track, playing, position, source }) {
     const now = this.track;
     if (action === 'stop') { if (now?.source === source) this.stop(false); return; }
@@ -39,7 +42,7 @@ export class MusicPlayer {
     if (now?.source === source) {
       const changed = now.id !== info.id, was = now.playing;
       this.queue[this.index] = info;
-      if (playing && this.paused) { this.paused = false; void this.element?.play().catch((error) => this.failed(error)); }
+      if (playing && this.paused) { this.paused = false; if (source !== 'bluetooth') void this.element?.play().catch((error) => this.failed(error)); }
       // AirPlay paused on the phone: its sound stops coming, so the player pauses too, and listens afresh when it plays
       // again (nothing old is left waiting in the player).
       if (source === 'airplay' && was && !playing && !this.paused) this.element?.pause();
@@ -55,6 +58,7 @@ export class MusicPlayer {
     this.report();
   }
   connect() {
+    if (this.track.source === 'bluetooth') { this.element?.pause(); return; } // Android's Bluetooth app plays it
     const element = this.element ??= this.create();
     if (this.track.source === 'snapcast' && this.snapcast) {
       this.snapcast.follow(element);
@@ -68,7 +72,10 @@ export class MusicPlayer {
     element.volume = this.level();
     void element.play().catch((error) => this.failed(error));
   }
-  get playing() { return Boolean(this.element && this.track && !this.paused && !this.element.paused); }
+  get playing() {
+    if (this.track?.source === 'bluetooth') return this.track.playing && !this.paused;
+    return Boolean(this.element && this.track && !this.paused && !this.element.paused);
+  }
 
   command({ action, tracks, repeat = false, seconds }) {
     if (action === 'play') { this.queue = tracks || []; this.index = -1; this.errors = 0; this.paused = false; this.repeat = Boolean(repeat); this.next(); return; }
@@ -77,6 +84,12 @@ export class MusicPlayer {
       // The sound is held in the brain while paused (librespot waits; an iPhone is asked to pause), and picked up fresh
       // on resume. AirPlay's next and previous go to the phone.
       const source = this.track.source;
+      if (source === 'bluetooth') {
+        if (action === 'pause' || action === 'stop') { this.paused = true; this.bluetoothControl('pause'); if (action === 'stop') this.stop(false); else this.report(); }
+        else if (action === 'resume') { this.paused = false; this.bluetoothControl('play'); this.report(); }
+        else if (action === 'next' || action === 'previous') this.bluetoothControl(action);
+        return;
+      }
       if (action === 'pause') { this.paused = true; this.element?.pause(); void this.api(`${source}/hold`, { hold: true }).catch(() => {}); this.report(); }
       else if (action === 'resume') { this.paused = false; void this.api(`${source}/hold`, { hold: false }).catch(() => {}); this.connect(); this.report(); }
       else if (source === 'airplay' && (action === 'next' || action === 'previous')) void this.api('airplay/control', { action }).catch(() => {});
@@ -181,7 +194,8 @@ export class MusicPlayer {
 
   /** Stops the music. A Spotify or AirPlay session ends too, unless it was the phone that stopped (tell false). */
   stop(tell = true) {
-    if (tell && live(this.track)) void this.api(`${this.track.source}/stop`, {}).catch(() => {});
+    if (tell && this.track?.source === 'bluetooth') this.bluetoothControl('pause');
+    else if (tell && live(this.track)) void this.api(`${this.track.source}/stop`, {}).catch(() => {});
     if (this.element) { this.element.pause(); this.unhook(this.element); this.element.removeAttribute('src'); this.element.load(); }
     this.queue = []; this.index = -1; this.paused = false; this.repeat = false;
     this.report();
@@ -190,6 +204,12 @@ export class MusicPlayer {
   // The level follows jaxels: lower while it listens or talks, back up after, in a quarter of a second.
   duck() {
     const element = this.element;
+    // The phone's sound is turned down by Android's Bluetooth app, which ducks it while the Spot holds audio focus.
+    if (this.track?.source === 'bluetooth') {
+      const ducked = this.level() < this.full() * .9;
+      if (ducked !== this.btDucked) { this.btDucked = ducked; this.bluetoothControl(ducked ? 'duck' : 'unduck'); }
+      return;
+    }
     if (!element || !this.track) return;
     const want = this.level();
     if (Math.abs(element.volume - want) < .01) return;

@@ -395,6 +395,14 @@
           <div class="actions"><button id="check-all" type="button" class="secondary">Test everything</button></div>
         </section>
 
+        <section class="setting" aria-labelledby="report-title">
+          <h3 id="report-title">Report a problem</h3>
+          <p class="field-note">Writes down this Spot's versions, how it last started, what is turned on, the last test and recent errors. Axel sends none of it: read it here, copy it, and paste it into a new issue on GitHub. Addresses, links, keys and the names you typed into settings are left out.</p>
+          <textarea id="report-text" class="code" rows="12" readonly spellcheck="false" aria-label="Problem report" hidden></textarea>
+          <div class="actions"><button id="report-make" type="button" class="secondary">Write a report</button><button id="report-copy" type="button" class="secondary" hidden>Copy</button><a id="report-open" class="text-button" href="https://github.com/jaxels1/axel-spot/issues/new?template=problem.yml" target="_blank" rel="noopener" hidden>New issue on GitHub</a></div>
+          <p id="report-result" class="field-note" role="status"></p>
+        </section>
+
         <details class="setting advanced">
           <summary>Advanced</summary>
           <p class="field-note">Any provider, model or endpoint by hand. Saving Assistant above sets these again.</p>

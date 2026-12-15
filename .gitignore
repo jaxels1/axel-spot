@@ -4,6 +4,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/TESTING.md
+!/.github/
 !/jaxels-spot/
 !/pc-simulator/
 !/jaxels-os-motion-preview.html

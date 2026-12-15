@@ -7,10 +7,11 @@ launcher for LineageOS 18.1 that runs the Axel brain on the Spot itself, shows t
 buttons and updates itself from this repository's releases.
 
 - **Install:** [jaxels-spot/INSTALL.md](jaxels-spot/INSTALL.md)
+- **Help test:** [TESTING.md](TESTING.md). Other Spots are what Axel needs most right now.
 - **Releases:** each one carries `jaxels-spot.apk` and `jaxels-spot.json` (read by the Spot's updater), the TWRP flash
-  zip, the uninstall zip and the third-party notices.
+  zip, the uninstall zip, the installer page (`jaxels-spot-flasher.html`) and the third-party notices.
 
-**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.10 (beta).
+**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.11 (beta).
 
 ## In use
 
@@ -40,15 +41,16 @@ The Spot's round screen, from the simulator (the same page the Spot runs), and t
 - **Sounds:** 7 sound packs for the wake, volume, listening-ended, button and microphone sounds, your own sound for each kind, and a voice loudness of its own.
 - **Music and video:** YouTube Music (home server), internet radio and podcasts by voice. Spotify Connect, AirPlay, DLNA and casting from Home Assistant. Multi-room with Snapcast: the Spot plays in step with a Snapcast server's other speakers (FLAC or PCM streams). Videos cast to the Spot play on its round screen.
 - **Home Assistant:** the Spot shows up by itself over MQTT, with 16 entities (volume, all alarms on or off, night screen, announce, next alarm, now playing, firmware updates…), plus each alarm's own time and switch: change one alarm's time, turn one off on its own, or add one (New alarm). Or, with no broker, as a native **ESPHome device**: Home Assistant finds it on the Wi-Fi, asks for the key shown in Settings, and gets the speaker (with announcements over the music), the Alarms and Bedtime switches, Stop alarm, Goodnight, Good morning, the next alarm, and four alarm slots (change a time, turn one alarm off, or type a time in an empty slot to add one). The Spot is then also a voice satellite for Home Assistant's Assist (announcements, timers). Assist and cameras work too. Say "show my dashboard" to see a Home Assistant dashboard on the round screen, already signed in. Say "answer on the kitchen speaker" and answers play on any speaker Home Assistant knows. The Spot is also a **Bluetooth proxy** for Home Assistant: it passes on the Bluetooth LE devices it hears, such as thermometers, plant sensors and trackers (needs the flash zip of 0.5.7 or newer once). Since 0.5.8 Home Assistant can also connect to up to three Bluetooth devices at a time through it, and pair with them, for devices that need a connection (tried with a real Bluetooth device: connect, read, write, notifications, disconnect).
+- **Bluetooth speaker:** say "pair my phone" and pick Axel in your phone's Bluetooth list; for two minutes the Spot accepts pairing by itself, and only then. Your phone's music plays through the Spot, the song shows on the player with play, pause and skip, and it turns down while Axel listens or talks. "Disconnect my phone" ends it. Needs the flash zip of 0.5.11 or newer.
+- **Echo cancellation:** Android's echo canceller runs on the wake word's microphone, fed with what the Spot's speaker plays, so it can hear you over its own music (flash zip of 0.5.11 or newer). How much it helps is not measured yet.
 - **Calls:** a phone through your phone system or a SIP provider ("call mom", "answer", "hang up"), calls between Spots on the same Wi-Fi, Drop In between Spots that share a household key, and "call for help", which rings your help contacts one after another. Off until you turn it on in Settings.
 - **Languages:** it hears you and answers in your language, and the screens are translated into 12 languages.
+- **Problem reports:** Settings, Report a problem writes down versions, restarts and recent errors with addresses, links, keys and your own names left out, for you to read and paste into an issue. Axel sends nothing itself.
 - **Updates:** signed releases install themselves from GitHub or from Home Assistant's update card. Each one is tested on the Spot before it installs, waits while something plays, and if it doesn't start properly afterwards, the Spot goes back to the version it had.
 
 ## Roadmap
 
 - Translated settings page
-- Echo cancellation, so it hears you over its own music
-- Acting as a Bluetooth speaker
 - Deeper Home Assistant support (photos from Home Assistant media)
 - AirPlay 2 groups
 - v1.0.0: the first stable release
@@ -76,6 +78,7 @@ node jaxels-spot/tools/render_bootanimation.cjs                         # boot a
 py -3 -I jaxels-spot/tools/build_apk.py --runtime <runtime-dir>         # signed APK + jaxels-spot.json
 py -3 -I jaxels-spot/tools/make_flash_zip.py                            # TWRP flash and uninstall zips
 sh jaxels-spot/tools/test_installer.sh                                  # installer against fake system trees
+py -3 -I jaxels-spot/tools/build_flasher.py                            # the installer page (dist/jaxels-spot-flasher.html)
 ```
 
 Raise `versionCode` in `jaxels-spot/version.json` for every release; the Spot ignores releases that are not newer.

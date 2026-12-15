@@ -1,0 +1,32 @@
+name: Something went wrong
+description: Axel did something wrong, froze, restarted or wouldn't install.
+labels: [problem]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for testing. On a phone paired with the Spot: Settings, **Report a problem**, Write a report, Copy, then paste it below. Read it first: it leaves out addresses, links, keys and the names you typed into settings, but you decide what you share."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did or said, what you expected, and what Axel did instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often
+      options: [Once, Sometimes, Every time]
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report from Settings
+      description: Paste it as it is. If the Spot can't show Settings, say which Axel version you installed.
+      render: markdown
+  - type: input
+    id: firmware
+    attributes:
+      label: Install problems only — firmware
+      description: The firmware the installer page showed in step 1 (for example "Fire OS build 0123456").

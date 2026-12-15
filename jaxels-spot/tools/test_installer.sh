@@ -23,6 +23,35 @@ printf 'ro.build.version.sdk=30\nro.product.device=rook\n' > "$S/build.prop"
 echo ORIGINAL-SYSTEM > "$S/media/bootanimation.zip"; echo ORIGINAL-PRODUCT > "$S/product/media/bootanimation.zip"
 printf 'key 114   VOLUME_DOWN\nkey 115   VOLUME_UP\nkey 116   POWER\n' > "$T/vendor/usr/keylayout/mtk-kpd.kl"
 mkdir -p "$S/app/Bluetooth"; echo SOME-OTHER-BLUETOOTH-APP > "$S/app/Bluetooth/Bluetooth.apk"
+# LineageOS' vendor effects list for the Spot, laid out the same way (the pre-processing library only in comments), or the
+# real one with JAXELS_TEST_AUDIO_EFFECTS=<audio_effects.xml pulled from the Spot>.
+mkdir -p "$T/vendor/lib/soundfx"; echo LIB > "$T/vendor/lib/soundfx/libaudiopreprocessing.so"
+if [ -n "${JAXELS_TEST_AUDIO_EFFECTS:-}" ]; then cp "$JAXELS_TEST_AUDIO_EFFECTS" "$T/vendor/etc/audio_effects.xml"; else cat > "$T/vendor/etc/audio_effects.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<audio_effects_conf version="2.0" xmlns="http://schemas.android.com/audio/audio_effects_conf/v2_0">
+    <!-- If the audio HAL implements support for AOSP software audio pre-processing effects:
+         <library name="pre_processing" path="libaudiopreprocessing.so"/>
+    -->
+    <libraries>
+        <library name="bundle" path="libbundlewrapper.so"/>
+    </libraries>
+    <!--
+         <effect name="aec" library="pre_processing" uuid="bb392ec0-8d4d-11e0-a896-0002a5d5c51b"/>
+    -->
+    <effects>
+        <effect name="equalizer" library="bundle" uuid="ce772f20-847d-11df-bb17-0002a5d5c51b"/>
+    </effects>
+    <!--
+        <preprocess>
+            <stream type="voice_communication">
+                <apply effect="aec"/>
+            </stream>
+        </preprocess>
+    -->
+</audio_effects_conf>
+XML
+fi
+cp "$T/vendor/etc/audio_effects.xml" "$WORK/effects.original"
 run "$T" "$WORK/flash" "$FLASH"; check "installer exits cleanly" "[ $? = 0 ]"
 check "a different Bluetooth app is left alone" "grep -qx SOME-OTHER-BLUETOOTH-APP '$S/app/Bluetooth/Bluetooth.apk' && [ ! -e '$S/etc/permissions/android.hardware.bluetooth_le.xml' ] && grep -q 'different Bluetooth files' '$T.log'"
 check "launcher APK in priv-app" "cmp -s '$F/JaxelsSpot.apk' '$S/priv-app/JaxelsSpot/JaxelsSpot.apk'"
@@ -33,6 +62,14 @@ check "sysconfig" "grep -q allow-in-power-save '$S/etc/sysconfig/jaxels-spot.xml
 check "system boot animation replaced" "cmp -s '$F/bootanimation.zip' '$S/media/bootanimation.zip'"
 check "product boot animation replaced" "cmp -s '$F/bootanimation.zip' '$S/product/media/bootanimation.zip'"
 check "mute key remapped in vendor key map" "grep -q '^key 116   F12               WAKE\$' '$T/vendor/usr/keylayout/mtk-kpd.kl'"
+FX="$T/vendor/etc/audio_effects.xml"
+check "echo cancellation: library loaded" "sed -n '/<libraries>/,/<\/libraries>/p' '$FX' | grep -q 'name=\"pre_processing\"'"
+check "echo cancellation: aec, ns, agc effects" "[ \$(sed -n '/^ *<effects>/,/<\/effects>/p' '$FX' | grep -c 'library=\"pre_processing\"') = 3 ]"
+check "echo cancellation: on for calls" "grep -q '^    <preprocess>' '$FX' && grep -q '<apply effect=\"aec\"/>' '$FX'"
+check "echo cancellation: valid XML" "python3 -c 'import sys,xml.dom.minidom as m; m.parse(sys.argv[1])' '$FX' 2>/dev/null || py -3 -I -c 'import sys,xml.dom.minidom as m; m.parse(sys.argv[1])' '$FX'"
+check "Bluetooth speaker overlay in product" "cmp -s '$F/AxelBluetooth.apk' '$S/product/overlay/AxelBluetooth/AxelBluetooth.apk'"
+check "Bluetooth permission whitelisted" "grep -q 'android.permission.BLUETOOTH_PRIVILEGED' '$S/etc/permissions/privapp-permissions-com.jaxels.spot.xml'"
+cp "$FX" "$WORK/effects.first"
 check "volume keys untouched" "grep -q '^key 114   VOLUME_DOWN\$' '$T/vendor/usr/keylayout/mtk-kpd.kl' && grep -q '^key 115   VOLUME_UP\$' '$T/vendor/usr/keylayout/mtk-kpd.kl'"
 A="$S/addon.d/50-jaxels.sh"
 check "addon.d script parses" "sh -n '$A'"
@@ -44,11 +81,14 @@ done
 cp "$S/etc/jaxels-backup/restore.list" "$WORK/restore.before"
 run "$T" "$WORK/flash" "$FLASH"; check "reflash exits cleanly" "[ $? = 0 ]"
 check "reflash keeps the first backups" "cmp -s '$WORK/restore.before' '$S/etc/jaxels-backup/restore.list'"
+check "reflash gives the same effects list" "cmp -s '$WORK/effects.first' '$FX'"
 check "reflash keeps one remap line" "[ \$(grep -c '^key 116' '$T/vendor/usr/keylayout/mtk-kpd.kl') = 1 ]"
 run "$T" "$WORK/uninstall" "$UNINSTALL"; check "uninstaller exits cleanly" "[ $? = 0 ]"
 check "launcher removed" "[ ! -e '$S/priv-app/JaxelsSpot' ]"
 check "whitelist removed" "[ ! -e '$S/etc/permissions/privapp-permissions-com.jaxels.spot.xml' ] && [ ! -e '$S/etc/sysconfig/jaxels-spot.xml' ]"
 check "original boot animations back" "grep -qx ORIGINAL-SYSTEM '$S/media/bootanimation.zip' && grep -qx ORIGINAL-PRODUCT '$S/product/media/bootanimation.zip'"
+check "original effects list back" "cmp -s '$WORK/effects.original' '$FX'"
+check "Bluetooth overlay removed" "[ ! -e '$S/product/overlay/AxelBluetooth/AxelBluetooth.apk' ]"
 check "power key back" "grep -q '^key 116   POWER\$' '$T/vendor/usr/keylayout/mtk-kpd.kl'"
 check "backup and addon.d gone" "[ ! -e '$S/etc/jaxels-backup' ] && [ ! -e '$A' ]"
 check "self-installed update removed from /data" "[ ! -e '$T/data/app/~~x/com.jaxels.spot-1' ]"

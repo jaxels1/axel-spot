@@ -1,0 +1,43 @@
+name: It works on my Spot
+description: Tell us an install or a week of use went fine. This is as useful as a bug report.
+labels: [works]
+body:
+  - type: markdown
+    attributes:
+      value: "Every Spot that works tells the installer page which firmware is safe to unlock, and tells us what to stop worrying about."
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: What the installer page showed in step 1. Leave blank if your Spot was already on LineageOS.
+  - type: dropdown
+    id: how
+    attributes:
+      label: How you installed
+      options: [The installer page, By hand with fastboot and TWRP, Already had LineageOS]
+    validations:
+      required: true
+  - type: dropdown
+    id: long
+    attributes:
+      label: How long it has run
+      options: [Just installed, A day, A week, Longer]
+    validations:
+      required: true
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What you tried
+      options:
+        - label: Wake word and questions
+        - label: Alarms and timers overnight
+        - label: Music (voice, Spotify or AirPlay)
+        - label: Bluetooth from a phone ("pair my phone")
+        - label: Talking to it while music plays
+        - label: Home Assistant
+        - label: An update installing by itself
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: What felt slow, odd or great. The report from Settings is welcome here too.

@@ -59,6 +59,22 @@ function log(text) {
   list.scrollTop = list.scrollHeight;
 }
 
+// Problem reports (lib/report.mjs): the Spot's page tells the brain its errors and its state, so a tester's report has them.
+if (spot) {
+  let told = 0;
+  const tell = (input) => { void api('report/page', input).catch(() => {}); };
+  const pageError = (text) => { if (told++ < 60) tell({ error: String(text).slice(0, 400) }); };
+  addEventListener('error', (event) => pageError(event.error?.stack || `${event.message} (${String(event.filename || '').split('/').pop()}:${event.lineno})`));
+  addEventListener('unhandledrejection', (event) => pageError(event.reason?.stack || String(event.reason)));
+  const pageState = () => {
+    let bluetooth = null;
+    try { bluetooth = JSON.parse(native('btState') || 'null'); } catch {}
+    tell({ state: { webview: /Chrome\/[\d.]+/.exec(navigator.userAgent)?.[0] || '', echo: native('echoState') || '',
+      bluetooth: bluetooth && { available: Boolean(bluetooth.available), on: Boolean(bluetooth.on), connected: Boolean(bluetooth.connected) } } });
+  };
+  setTimeout(pageState, 20_000); setInterval(pageState, 10 * 60_000);
+}
+
 async function api(path, input) {
   const separator = path.includes('?') ? '&' : '?';
   const url = `/api/${path}${separator}client=${client}`;
@@ -347,6 +363,7 @@ const sleepSounds = remote ? null : createSleepSounds({ audio, log,
 // listens or rings, and quieter while it talks.
 music = new MusicPlayer({ api, log, note, snapcast: createSnapStream({ log }),
   level: () => audio.volume * (capture || alarmOn() ? .1 : played || audio.pending || currentTurn ? .25 : 1),
+  full: () => audio.volume, bluetooth: (what) => native('btControl', what),
  });
 music.onState = () => syncWake();
 
@@ -718,12 +735,33 @@ function setVolume(value) {
 // off or restarting waits for the turn's end and then until "Bye!" has been heard (powerAfterReply, in 'done').
 // Only the Spot itself does it; the PC simulator says so instead.
 let powerAfterReply = '';
-function deviceRequest({ volume, power: action, bedtime: when, update }) {
+function deviceRequest({ volume, power: action, bedtime: when, update, bluetooth }) {
+  if (bluetooth) bluetoothRequest(bluetooth);
   if (update === 'check' && spot) { native('checkForUpdates'); log('Update check from Home Assistant'); }
   if (Number.isFinite(volume)) { changeVolume(volume); if (spot) native('setVolume', Number($('volume').value)); }
   if (when === 'night') bedtime?.goodnight(); else if (when === 'morning') bedtime?.goodMorning();
   if (action === 'off' || action === 'restart') powerAfterReply = action;
 }
+// The Spot as a Bluetooth speaker (BtSpeaker.java; the flash zip switches it on): pairing for two minutes, or letting
+// the phone go. What the phone plays shows on the player (music.bluetooth); its sound plays in Android's Bluetooth app.
+const PAIR_SECONDS = 120;
+function bluetoothRequest(what) {
+  if (typeof window.JaxelsSpot?.btPair !== 'function') { note('Bluetooth pairing works on the Spot.'); return; }
+  const now = JSON.parse(native('btState') || '{}');
+  if (!now.available) { audio.enqueue({ text: 'Bluetooth needs the newest flash zip first.' }); return; }
+  if (what === 'pair') native('btPair', PAIR_SECONDS);
+  else { native('btPair', 0); native('btDisconnect'); }
+}
+onSpot('bluetooth', ({ event, device = '', connected = '', playing = {}, pairing = 0 }) => {
+  if (event === 'pairing') note(pairing > 0 ? `Pairing: pick ${JSON.parse(native('btState') || '{}').name || 'Axel'} in your phone's Bluetooth settings.` : '');
+  else if (event === 'connected') { note(''); audio.enqueue({ text: `Connected to ${device || 'your phone'}.` }); }
+  if (event === 'disconnected' || !connected) { music.bluetooth({ action: 'stop' }); return; }
+  if (!playing.title) return;
+  music.bluetooth({ action: 'play', playing: Boolean(playing.playing), position: Number(playing.position) || 0,
+    track: { id: `bt:${playing.title}|${playing.artist || ''}`, title: playing.title, artist: playing.artist || connected, album: playing.album || '',
+      seconds: Math.round((Number(playing.duration) || 0) / 1000) } });
+});
+
 function powerWhenQuiet(action) {
   const until = performance.now() + 15000;
   const go = () => {

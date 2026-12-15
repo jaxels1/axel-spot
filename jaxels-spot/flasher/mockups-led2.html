@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Axel Installer · LED mockups 2</title>
+<style>
+  :root { --g: #3cff9a; --b: #3aa0ff; --text: #e6eef2; --dim: #7d8f99; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #wall { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .switch { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; gap: 4px; background: #0b1013e6; border: 1px solid #1d2a31; border-radius: 999px; padding: 4px; font-size: 13px; }
+  .switch button { white-space: nowrap; background: none; border: 0; color: var(--dim); padding: 5px 11px; border-radius: 999px; cursor: pointer; font: inherit; }
+  .switch button.on { background: #1a262d; color: var(--text); }
+  .switch .sep { width: 1px; background: #1d2a31; margin: 4px 2px; }
+  .note { position: fixed; left: 50%; transform: translateX(-50%); top: 58px; z-index: 10; text-align: center; width: 660px; color: #4a5a63; font-size: 12px; }
+  .ui { position: fixed; z-index: 5; text-align: center; }
+  .sub { color: var(--dim); font-size: 16px; }
+  .btn { margin-top: 12px; border: 0; border-radius: 999px; padding: 11px 26px; font: 600 15px system-ui, sans-serif; cursor: pointer; color: #001a10; background: linear-gradient(90deg, var(--g), var(--b)); }
+  .chips { display: flex; gap: 14px; justify-content: center; margin-top: 14px; font-size: 13px; color: var(--dim); }
+  .chips b { color: var(--g); font-weight: 600; }
+  .ui.center { left: 50%; bottom: 7vh; transform: translateX(-50%); }
+  .ui.left { left: 6vw; bottom: 9vh; text-align: left; } .ui.left .chips { justify-content: flex-start; }
+</style>
+</head>
+<body>
+<canvas id="wall"></canvas>
+<div class="switch">
+  <button data-mock="G" class="on">G · Cable</button><button data-mock="H">H · Field</button><button data-mock="I">I · Voice</button>
+  <span class="sep"></span>
+  <button data-state="idle" class="on">Not connected</button><button data-state="locked">Locked</button><button data-state="twrp">TWRP</button><button data-state="installing">Installing</button><button data-state="done">Done</button>
+</div>
+<div class="note" id="note"></div>
+<div class="ui left" id="ui"><div class="sub" id="sub"></div><button class="btn" id="btn"></button>
+  <div class="chips"><span><b>●</b> Axel 0.5.10</span><span>○ LineageOS 18.1</span><span>○ Unlock tool</span></div></div>
+
+<script>
+const STATES = {
+  idle:       { word: 'PLUG IN', sub: 'Start the Spot in fastboot or TWRP, then connect.', btn: 'Connect' },
+  locked:     { word: 'UNLOCK', sub: 'Locked. Unlocking replaces Fire OS.', btn: 'Unlock' },
+  twrp:       { word: 'READY', sub: 'TWRP connected. Update Axel keeps everything.', btn: 'Install' },
+  installing: { word: 'COPYING', sub: 'Copying Axel to the Spot', btn: '' },
+  done:       { word: 'DONE', sub: 'The Spot is restarting.', btn: '' },
+};
+const NOTES = {
+  G: 'G · The USB cable is an LED strip from this computer to the Spot. Unplugged, it stops short. Each lit pulse is one 1 MB chunk on its way; the Spot opens its eyes when it has them all.',
+  H: 'H · The word stands up out of a field of LEDs seen at an angle. Copying raises it column by column; idle, the field breathes.',
+  I: 'I · Axel speaks. The status scrolls through as a voice spectrogram, the letters made of the frequencies of what it says.',
+};
+let mock = 'G', state = 'idle', part = 0, stateAt = 0;
+const wall = document.getElementById('wall'), ctx = wall.getContext('2d');
+let W, H, dpr, lit, lc;
+function resize() {
+  dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  wall.width = W * dpr; wall.height = H * dpr;
+  lit = document.createElement('canvas'); lit.width = wall.width; lit.height = wall.height; lc = lit.getContext('2d');
+  masks.clear(); grid = null;
+}
+// One LED: a dark red bar, then green and blue lit by v (green weighted by gw), like the logo's subpixels.
+function led(c, x, y, s, v, gw = 1, dimOnly = false) {
+  const w = s * .22, h = s * .84, gap = s / 3;
+  if (dimOnly) { c.fillStyle = '#1c0706'; c.fillRect(x, y, w, h); c.fillStyle = '#07180f'; c.fillRect(x + gap, y, w, h); c.fillStyle = '#070f1d'; c.fillRect(x + 2 * gap, y, w, h); return; }
+  c.globalAlpha = Math.min(1, v * gw); c.fillStyle = '#3cff9a'; c.fillRect(x + gap, y, w, h);
+  c.globalAlpha = Math.min(1, v); c.fillStyle = '#3aa0ff'; c.fillRect(x + 2 * gap, y, w, h); c.globalAlpha = 1;
+}
+const masks = new Map();
+function mask(text, size) {
+  const key = text + size; if (masks.has(key)) return masks.get(key);
+  const t = document.createElement('canvas'), c = t.getContext('2d'), font = `800 ${size}px "Segoe UI", system-ui, sans-serif`;
+  c.font = font; const w = Math.ceil(c.measureText(text).width) + 4, h = Math.ceil(size * 1.3);
+  t.width = w; t.height = h; c.font = font; c.textBaseline = 'top'; c.fillStyle = '#fff'; c.fillText(text, 2, 1);
+  const d = c.getImageData(0, 0, w, h).data; let x0 = w, x1 = 0, y0 = h, y1 = 0; const on = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 120) { on.push([x, y]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const m = { w: x1 - x0 + 1, h: y1 - y0 + 1, cells: on.map(([x, y]) => [x - x0, y - y0]) };
+  m.has = new Set(m.cells.map(([x, y]) => y * m.w + x)); masks.set(key, m); return m;
+}
+const fit = (text, maxW, maxH) => { let s = maxH; while (s > 8 && mask(text, s).w > maxW) s--; return mask(text, s); };
+const BYTES = new Uint8Array(65536); { let s = 9; for (let i = 0; i < BYTES.length; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; BYTES[i] = (s >> 16) & 255; } }
+function bloom() { ctx.drawImage(lit, 0, 0); ctx.filter = `blur(${5 * dpr}px)`; ctx.globalAlpha = .8; ctx.drawImage(lit, 0, 0); ctx.filter = 'none'; ctx.globalAlpha = 1; }
+
+// --- G · Cable -------------------------------------------------------------------------------------------------
+const MB = 101;
+function drawG(t) {
+  const c = lc, S = 9;
+  const pc = { x: W * .06, y: H * .62 }, spot = { x: W * .74, y: H * .5, r: Math.min(W, H) * .17 };
+  const end = { x: spot.x - spot.r - 6, y: spot.y + spot.r * .35 };
+  const connected = state !== 'idle', reach = connected ? 1 : .62;
+  const P = (k) => { const cx = (pc.x + end.x) / 2, cy = Math.max(pc.y, end.y) + H * .16; const u = 1 - k; return { x: u * u * pc.x + 2 * u * k * cx + k * k * end.x, y: u * u * pc.y + 2 * u * k * cy + k * k * end.y }; };
+  // the strip: LEDs every 11 px along the curve
+  const pts = []; let prev = P(0), acc = 0; pts.push({ ...prev, k: 0 });
+  for (let k = .001; k <= 1; k += .001) { const p = P(k); acc += Math.hypot(p.x - prev.x, p.y - prev.y); prev = p; if (acc >= 11) { acc = 0; pts.push({ ...p, k }); } }
+  const n = pts.length;
+  for (const p of pts) if (p.k <= reach) led(ctx, p.x, p.y, S, 0, 0, true);
+  const heads = [];
+  if (state === 'installing') { const sent = part * MB; for (let i = 0; i < 7; i++) heads.push(((t * .55 + i / 7) % 1)); }
+  if (state === 'locked' || state === 'twrp') heads.push(.5 + .5 * Math.sin(t * 1.4));
+  pts.forEach((p, i) => {
+    if (p.k > reach) return;
+    let v = .06; const f = i / n;
+    for (const h of heads) { const d = h - f; if (d >= 0 && d < .05) v = Math.max(v, 1 - d / .05); }
+    if (state === 'done') v = .5 + .3 * Math.sin(t * 3 - i * .2);
+    if (!connected && i === Math.floor(reach * n) - 1) v = .3 + .7 * (Math.sin(t * 4) > 0); // the loose plug blinks
+    led(c, p.x, p.y, S, v, .85);
+  });
+  // the Spot: a round panel of LEDs whose eyes follow the cable
+  const R = spot.r, s = 8;
+  for (let y = -R; y < R; y += s) for (let x = -R; x < R; x += s) {
+    if (x * x + y * y > (R - 4) ** 2) continue;
+    const X = spot.x + x, Y = spot.y + y; led(ctx, X, Y, s, 0, 0, true);
+    const look = state === 'installing' ? -R * .12 : 0, open = state === 'idle' ? .08 : state === 'done' ? 1 : .55;
+    for (const ex of [-R * .3, R * .3]) {
+      const dx = (x - ex - look) / (R * .13), dy = y / (R * .26 * open + 1);
+      if (dx * dx + dy * dy < 1) led(c, X, Y, s, state === 'idle' ? .25 : .95, 1);
+    }
+  }
+  // the headline, top left, and the count of chunks under it
+  const m = fit(STATES[state].word, Math.floor(W * .5 / S), Math.floor(H * .2 / S));
+  for (const [x, y] of m.cells) led(c, W * .06 + x * S, H * .14 + y * S, S, .92);
+  if (state === 'installing') { const k = fit(`${Math.round(part * MB)} OF ${MB} MB`, Math.floor(W * .4 / 6), 15); for (const [x, y] of k.cells) led(c, W * .06 + x * 6, H * .14 + (m.h + 3) * S + y * 6, 6, .75, .6); }
+}
+
+// --- H · Field -------------------------------------------------------------------------------------------------
+function drawH(t) {
+  const m = fit(STATES[state].word, 70, 16), NX = m.w + 16, NZ = m.h + 14, z0 = 40, cx = W / 2, camH = 90;
+  const f = .86 * W * z0 / (NX * 1.6), hor = H * .06;
+  const proj = (wx, wz, h) => { const k = f / (wz + z0); return { x: cx + wx * k, y: hor + (camH - h) * k, k }; };
+  const pulse = state === 'done' ? (t - stateAt) * 24 : -1;
+  for (let j = NZ - 1; j >= 0; j--) for (let i = 0; i < NX; i++) {
+    const mx = i - 8, mz = j - 7, inWord = mx >= 0 && mz >= 0 && mx < m.w && mz < m.h && m.has.has((m.h - 1 - mz) * m.w + mx);
+    const wx = (i - NX / 2) * 1.6, wz = j * 1.6;
+    let v = .05 + .04 * Math.sin(t * 1.4 + i * .35 + j * .5);
+    if (inWord) {
+      if (state === 'idle') v = .22 + .1 * Math.sin(t * 1.4 + i * .35);
+      else if (state === 'installing') v = mx < m.w * part ? .55 + .45 * BYTES[(i * 97 + j * 13 + Math.floor(t * 20)) & 65535] / 255 : .12;
+      else v = .95;
+    }
+    if (pulse > 0) { const d = Math.hypot(i - NX / 2, j - NZ / 2); if (Math.abs(d - pulse) < 2) v = Math.max(v, .8); }
+    const base = proj(wx, wz, 0), top = proj(wx, wz, v * 10), s = Math.max(3, 1.5 * base.k);
+    led(ctx, base.x, base.y, s, 0, 0, true);
+    if (v > .07) { // the pillar: a run of LEDs from the floor to its height
+      const steps = Math.max(1, Math.round((base.y - top.y) / (s * .9)));
+      for (let q = 0; q <= steps; q++) led(lc, base.x, base.y - (base.y - top.y) * q / steps, s, Math.min(1, v * (q === steps ? 1.2 : .55 + .45 * q / steps)), inWord ? 1 : .4);
+    }
+  }
+}
+
+// --- I · Voice -------------------------------------------------------------------------------------------------
+let grid = null, gridAt = 0, emit = 0;
+function drawI(t) {
+  const S = 8, cols = Math.ceil(W / S), top = Math.floor(H * .2 / S), bins = Math.floor(H * .46 / S);
+  if (!grid || grid.length !== cols * bins) { grid = new Float32Array(cols * bins); emit = 0; }
+  const s = STATES[state], text = state === 'installing' ? `${s.word} ${Math.round(part * 100)}%` : state === 'done' ? 'AXEL' : s.word;
+  const m = fit(text, 400, Math.floor(bins * .72)), gap = 26, period = m.w + gap;
+  // one new spectrum column every 28 ms: a noise floor, a few voice harmonics, and the letters in the bins
+  if (t - gridAt > 2) gridAt = t - 2;
+  while (t - gridAt > .028) {
+    gridAt += .028; grid.copyWithin(0, 1); emit++;
+    const col = emit % period, x = col, talking = col < m.w, offY = Math.floor((bins - m.h) * .55);
+    for (let b = 0; b < bins; b++) {
+      let v = Math.random() < .5 ? Math.random() * .1 : 0;
+      const harmonic = talking && (bins - b) % 7 === 0 && Math.random() < .5; if (harmonic) v = Math.max(v, .25);
+      const my = b - offY; if (talking && my >= 0 && my < m.h && m.has.has(my * m.w + x)) v = .7 + Math.random() * .3;
+      grid[b * cols + cols - 1] = v;
+    }
+  }
+  for (let b = 0; b < bins; b++) for (let x = 0; x < cols; x++) {
+    const X = x * S, Y = (top + b) * S; led(ctx, X, Y, S, 0, 0, true);
+    const v = grid[b * cols + x]; if (v > .03) led(lc, X, Y, S, v, .25 + .75 * (b / bins)); // low tones blue, high tones green
+  }
+  // the level under it: how loud the newest column is
+  let level = 0; for (let b = 0; b < bins; b++) level += grid[b * cols + cols - 1]; level /= bins;
+  const lw = Math.floor(cols * .3 * Math.min(1, level * 3.5)), ly = (top + bins + 2) * S;
+  for (let x = 0; x < Math.floor(cols * .3); x++) { const X = (Math.floor(cols * .35) + x) * S; led(ctx, X, ly, S, 0, 0, true); if (x < lw) led(lc, X, ly, S, .8, x / (cols * .3)); }
+}
+
+function frame(now) {
+  const t = now / 1000;
+  if (state === 'installing') { part += .0015; if (part > 1) part = .05; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  lc.setTransform(dpr, 0, 0, dpr, 0, 0); lc.clearRect(0, 0, W, H);
+  ({ G: drawG, H: drawH, I: drawI })[mock](t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); bloom();
+  requestAnimationFrame(frame);
+}
+function render() {
+  const s = STATES[state];
+  document.getElementById('sub').textContent = s.sub;
+  const b = document.getElementById('btn'); b.textContent = s.btn; b.style.display = s.btn ? '' : 'none';
+  document.getElementById('ui').className = `ui ${mock === 'G' ? 'left' : 'center'}`;
+  document.getElementById('note').textContent = NOTES[mock];
+}
+for (const b of document.querySelectorAll('[data-mock]')) b.onclick = () => { mock = b.dataset.mock; document.querySelectorAll('[data-mock]').forEach((x) => x.classList.toggle('on', x === b)); render(); };
+for (const b of document.querySelectorAll('[data-state]')) b.onclick = () => { state = b.dataset.state; part = 0; stateAt = performance.now() / 1000; document.querySelectorAll('[data-state]').forEach((x) => x.classList.toggle('on', x === b)); render(); };
+addEventListener('resize', resize);
+resize(); render(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

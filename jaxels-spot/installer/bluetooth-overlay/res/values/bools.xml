@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Spot as a Bluetooth speaker; playing to Bluetooth headphones (profile_supported_a2dp) stays on. -->
+    <bool name="profile_supported_a2dp_sink">true</bool>
+    <!-- Song details and play, pause, skip for what the phone plays. -->
+    <bool name="profile_supported_avrcp_controller">true</bool>
+    <!-- Take audio focus when the phone starts playing, so the Spot's own music pauses instead of playing over it. -->
+    <bool name="a2dp_sink_automatically_request_audio_focus">true</bool>
+</resources>

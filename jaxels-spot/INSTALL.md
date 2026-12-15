@@ -12,8 +12,30 @@ data-capable micro-USB cable, and follow the unlock thread exactly. Amazon's Ale
 - A plastic pry tool or guitar pick: the Spot's micro-USB port is hidden on the back, between the power and audio
   jacks, under a small plastic cover held on by adhesive. Unplug the power and pry the cover off at a corner (warming
   it with a hair dryer helps); the Spot works fine without it. Go gently with metal blades: they slip.
-- A PC with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb, fastboot)
+- For the steps by hand: [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb, fastboot)
 - From this repo's latest release: `jaxels-spot-flash-<version>.zip` (and keep `jaxels-spot-uninstall.zip`)
+- Either the installer page below (Chrome or Edge), or a PC with platform-tools for the steps by hand
+
+## The installer page
+
+`jaxels-spot-flasher.html`, from this repo's latest release, does steps 1 to 3 in the browser over USB, with no
+platform-tools. Open it in Chrome or Edge on a computer; it works opened straight from the downloaded file.
+
+1. **Connect.** Plug the Spot in, start it in fastboot (Spot still runs Alexa) or TWRP (already unlocked), and click
+   Connect. The page reads what the Spot has: its firmware in fastboot, or the LineageOS and jaxels versions in TWRP.
+2. **Files.** The page lists only the files this Spot needs, with a link to each. Pick the jaxels version; the newest
+   is chosen. Download the files and drop them on the page. Each one is checked before it is used: the unlock image
+   byte for byte, LineageOS against its published checksum, the jaxels zip against its release's checksum.
+3. **Unlock** (locked Spots only). The page says whether the unlock is known to work on this firmware. On an unknown
+   build you have to tick a box first; on the 2017 factory firmware it won't start. When TWRP shows, choose **Allow
+   Modifications** and click Reconnect.
+4. **Install.** Update keeps settings, alarms and Wi-Fi. Clean install erases the Spot, installs LineageOS and
+   jaxels, and can leave your Wi-Fi details and Gemini key for the first start (jaxels reads them once, then deletes
+   them). The Spot restarts by itself when it's done.
+
+On Windows the Spot needs Amazon's
+[Kindle Fire USB driver](https://developer.amazon.com/docs/fire-tablets/connecting-adb-to-device.html#install_usb_driver).
+Close adb and Android Studio first: they hold the USB connection. The steps below do the same by hand.
 
 ## 1. Unlock and install TWRP
 

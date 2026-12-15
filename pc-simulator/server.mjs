@@ -47,6 +47,7 @@ import { Readable } from 'node:stream';
 import { nextDue, readSnooze, repeatDays, tidyRepeat } from './lib/alarms.mjs';
 import { findCamera, findHomeAssistant, homeAsk, homeCall, homeKind, homeReady, homeTest, sendCamera } from './lib/home-assistant.mjs';
 import { checkAll, discover, modelChoices, setupPatch, setupState } from './lib/setup.mjs';
+import { createReport } from './lib/report.mjs';
 
 const port = Number(process.env.JAXELS_PORT || 8080);
 const directory = process.env.JAXELS_DATA_DIR || resolve(homedir(), '.jaxels-pc');
@@ -85,6 +86,8 @@ function paired(request) {
 const publicDir = fileURLToPath(new URL('./public/', import.meta.url));
 const basePath = resolve(publicDir);
 const store = openStore(directory);
+// Problem reports for testers (lib/report.mjs; Settings, Report a problem): recent errors, versions, how it last started.
+const report = createReport({ dataDir: directory, version: process.env.JAXELS_VERSION || '', config: () => store.config });
 const sessions = new Map();
 // The conversations of pages that went away, by page: a page that reconnects or reloads (its id is kept for the tab)
 // carries on where it was, and the home model does not have to read it all again.
@@ -174,6 +177,7 @@ function setMusicSleep(minutes) {
 }
 const sleepLeft = () => musicSleep.at > Date.now() ? Math.ceil((musicSleep.at - Date.now()) / MINUTE) : 0;
 const toPages = (type, data) => {
+  if (type === 'log') report.log(data?.text);
   // Something played by voice ends a Spotify or AirPlay session, as on any speaker; one of them starting ends the other.
   if (type === 'music' && data?.action === 'play') { spotify?.release(); void airplay?.release(); }
   // Music starting ends sleep sounds; sleep sounds starting are told to every page.
@@ -1431,7 +1435,17 @@ async function api(request, response, url) {
   // Setup (lib/setup.mjs): the finding and checking that the settings page's Assistant section asks for.
   if (action === 'GET /api/setup/discover') return json(response, 200, { servers: await discover() });
   if (action === 'POST /api/setup/models') return json(response, 200, await modelChoices(store.config, await body(request), AbortSignal.timeout(15_000)));
-  if (action === 'POST /api/setup/check') return json(response, 200, { parts: await checkAll(store.config, { online: internet.online() }) });
+  if (action === 'POST /api/setup/check') {
+    const parts = await checkAll(store.config, { online: internet.online() });
+    report.checked(parts);
+    return json(response, 200, { parts });
+  }
+  // A problem report: shown on the settings page for the tester to read and copy; never sent anywhere by Axel.
+  if (action === 'GET /api/report') return json(response, 200, { text: await report.text() });
+  if (action === 'POST /api/report/page') {
+    if (!loopback(request.socket.remoteAddress)) return json(response, 403, { error: 'Only the Spot\'s own page reports its errors.' });
+    report.page(await body(request)); return json(response, 200, {});
+  }
   if (action === 'POST /api/settings' || action === 'POST /api/setup') {
     const previousCreative = store.config.allow_ai_custom_animations;
     const before = JSON.stringify(store.config.internet);

@@ -22,6 +22,7 @@ final class SpotBridge {
     private final WakeWord wake;
     private final PcMic pcMic;
     private final WifiPicker wifi;
+    private final BtSpeaker bt;
     private volatile boolean ttsReady;
 
     SpotBridge(HomeActivity home) {
@@ -29,6 +30,7 @@ final class SpotBridge {
         wake = new WakeWord(home);
         pcMic = new PcMic(home);
         wifi = new WifiPicker(home);
+        bt = new BtSpeaker(home);
         tts = new TextToSpeech(home, (status) -> ttsReady = status == TextToSpeech.SUCCESS);
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { speech(id, "start", -1, null); }
@@ -165,5 +167,11 @@ final class SpotBridge {
 
     @JavascriptInterface public void checkForUpdates() { Updater.checkNow(home); }
 
-    void close() { wake.close(); pcMic.stop(); tts.stop(); tts.shutdown(); }
+    // The Spot as a Bluetooth speaker (BtSpeaker): state as JSON, pairing for some seconds, the phone's playback.
+    @JavascriptInterface public String btState() { return bt.state(); }
+    @JavascriptInterface public String btPair(int seconds) { return bt.pair(seconds); }
+    @JavascriptInterface public void btControl(String what) { bt.control(what == null ? "" : what); }
+    @JavascriptInterface public void btDisconnect() { bt.disconnect(); }
+
+    void close() { wake.close(); pcMic.stop(); bt.close(); tts.stop(); tts.shutdown(); }
 }

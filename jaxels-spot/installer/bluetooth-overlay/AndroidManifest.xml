@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Switches on the Bluetooth app's A2DP sink (phones play through the Spot) and AVRCP controller (what's playing, play
+     and pause). Static: Android applies it at boot and it can't be turned off from settings. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jaxels.spot.overlay.bluetooth">
+    <overlay android:targetPackage="com.android.bluetooth" android:isStatic="true" android:priority="50" />
+    <application android:hasCode="false" />
+</manifest>

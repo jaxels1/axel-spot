@@ -98,6 +98,7 @@ public final class HomeActivity extends Activity {
         Updater.schedule(this);
         askForPermissions();
         waitForBrain();
+        FirstRun.start(this); // Wi-Fi and key left by the web flasher, once
         watchRoomLight();
     }
 

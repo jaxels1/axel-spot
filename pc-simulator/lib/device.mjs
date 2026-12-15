@@ -24,6 +24,11 @@ const NO = /^(?:no|nope|nah|cancel|don't|dont|never mind|nevermind|stop|wait|no 
 const NIGHT = /^(?:good ?night|nighty night|night night|(?:i'm|im|i am) going to (?:bed|sleep)|(?:go|time) to (?:bed|sleep)|(?:turn|switch) (?:off )?(?:the |your )?(?:screen|display)(?: off)?|(?:screen|display) off|lights out|bedtime|go dark)(?: now| please| jaxels| axel| computer)*$/;
 const MORNING = /^(?:good ?morning|(?:turn|switch) (?:on )?(?:the |your )?(?:screen|display)(?: on)?|(?:screen|display) on|wake up|rise and shine)(?: now| please| jaxels| axel| computer)*$/;
 
+// The Spot as a Bluetooth speaker (BtSpeaker.java on the Spot): pairing for two minutes, or letting the phone go.
+const PHONE = String.raw`(?:(?:my|a|the|your|new) )?(?:phone|iphone|android|tablet|ipad|laptop|computer|device|bluetooth|speaker)`;
+const PAIR = new RegExp(String.raw`^(?:(?:start |turn on |enter |go into )?(?:bluetooth )?pairing(?: mode)?|pair(?: with)?(?: ${PHONE})?(?: (?:to|with) (?:you|yourself|axel|jaxels|bluetooth))?|(?:connect|link) (?:${PHONE})(?: (?:to|with) (?:you|yourself|axel|jaxels|bluetooth))?(?: over bluetooth| by bluetooth)?|(?:turn on|switch on|enable) bluetooth|bluetooth (?:on|pairing|pair)|(?:be|become|act as) a bluetooth speaker)(?: please| now)*$`);
+const UNPAIR = new RegExp(String.raw`^(?:disconnect(?: ${PHONE})?(?: (?:from )?bluetooth)?|(?:stop|cancel) (?:bluetooth )?pairing|bluetooth (?:off|disconnect)|(?:turn|switch) off bluetooth|disable bluetooth)(?: please| now)*$`);
+
 const level = (percent) => Math.round(percent / 10);
 function number(word) {
   if (/^\d+$/.test(word)) return Number(word);
@@ -42,6 +47,8 @@ export function deviceCommand(text, { volume, pending = null } = {}) {
     if (YES.test(said)) return { device: { power: pending }, reply: pending === 'off' ? 'Okay, shutting down. Bye!' : 'Okay, restarting. Back in a minute.' };
     if (NO.test(said)) return { reply: "Okay, I'll stay on." };
   }
+  if (PAIR.test(said)) return { device: { bluetooth: 'pair' }, reply: '[[eager]] Ready to pair. On your phone, open Bluetooth and pick Axel.' };
+  if (UNPAIR.test(said)) return { device: { bluetooth: 'disconnect' }, reply: '[[nod]] Bluetooth disconnected.' };
   if (NIGHT.test(said)) return { device: { bedtime: 'night' }, reply: "[[sleepy]] Goodnight. I'll still hear you if you need me." };
   if (MORNING.test(said)) return { device: { bedtime: 'morning' }, reply: /morning/.test(said) ? '[[happy]] Good morning!' : '[[nod]] Screen on.' };
   if (OFF.test(said)) return { confirm: 'off', reply: '[[curious]] Shut down? Say yes to turn me off.' };

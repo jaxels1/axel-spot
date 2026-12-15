@@ -35,6 +35,10 @@
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
     <!-- Sets the clock from the web when NTP is blocked (Clock.java). Granted only once the flash zip whitelists it. -->
     <uses-permission android:name="android.permission.SET_TIME" />
+    <!-- Makes the Spot discoverable and accepts pairing while asked to pair (BtSpeaker.java). Needs the flash zip. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
+    <!-- Switches on the Bluetooth app's speaker services, which its manifest leaves off (BtSpeaker.java). -->
+    <uses-permission android:name="android.permission.CHANGE_COMPONENT_ENABLED_STATE" />
 
     <application android:label="Axel" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:extractNativeLibs="true" android:supportsRtl="true">

@@ -8,6 +8,9 @@
 #   - Bluetooth LE scanning: small patches to LineageOS' Bluetooth vendor library and Bluetooth app
 #     (installer/bluetooth*.patch, made by tools/make_bluetooth_patch.py) and the bluetooth_le feature, only on the exact
 #     files the patches were made for
+#   - echo cancellation: Android's audio pre-processing library switched on in the vendor audio effects list (the Spot's
+#     audio driver already feeds it what the speaker plays)
+#   - Bluetooth speaker: a resource overlay that switches on the Bluetooth app's A2DP sink and AVRCP controller
 # Everything it replaces is backed up to /system/etc/jaxels-backup; the jaxels uninstall zip puts it all back.
 # The uninstall zip is this same script with MODE=uninstall.
 
@@ -177,7 +180,7 @@ ui_print "- Unpacking"
 LIBS=$(unzip -l "$ZIPFILE" 2>/dev/null | sed -n 's|.*files/lib/\([^/ ]*\.so\)[[:space:]]*$|\1|p')
 case " $(echo $LIBS) " in *" libjxnode.so "*) ;; *) abort "Could not read the zip's file list. Nothing was changed." ;; esac
 for name in JaxelsSpot.apk privapp-permissions-$PKG.xml default-permissions-$PKG.xml sysconfig-$PKG.xml bootanimation.zip mtk-kpd.kl 50-jaxels.sh \
-            bluetooth.patch bluetooth-vendor.patch android.hardware.bluetooth_le.xml; do
+            bluetooth.patch bluetooth-vendor.patch android.hardware.bluetooth_le.xml AxelBluetooth.apk; do
   unpack "$name"
 done
 for name in $LIBS; do unpack "lib/$name"; done
@@ -255,6 +258,48 @@ else
 fi
 # Without both patches the feature would let scans crash Bluetooth, so it goes if an earlier flash left it.
 [ "$btok" = 1 ] || rm -f "$(resolve "$BTXML")"
+
+# --- echo cancellation: load Android's audio pre-processing (AEC, noise suppression, gain) ---
+# The Spot's audio driver (audio.primary_amazon.mt8163) has the pre-processing hooks and feeds the echo canceller what
+# the speaker plays (its DL1 write-back), but LineageOS' effects list leaves the library out. Only the list changes.
+ui_print "- Switching on echo cancellation"
+FX="VENDOR:etc/audio_effects.xml"; fxp=$(resolve "$FX")
+# Always made from LineageOS' own list (the backup, after a first flash), so flashing again gives the same file.
+fxsrc="$BACKUP/$(echo "$FX" | sed 's|[:/]|_|g')"; grep -qxF "$FX" "$BACKUP/restore.list" 2>/dev/null || fxsrc="$fxp"
+if [ -z "$fxp" ] || [ ! -f "$fxsrc" ] || [ ! -f "$(resolve VENDOR:lib/soundfx/libaudiopreprocessing.so)" ]; then
+  ui_print "  (no effects list or pre-processing library here; skipped)"
+elif [ "$(grep -c '^[[:space:]]*<libraries>[[:space:]]*$' "$fxsrc")" = 1 ] && [ "$(grep -c '^[[:space:]]*<effects>[[:space:]]*$' "$fxsrc")" = 1 ] \
+     && [ "$(grep -c '^</audio_effects_conf>' "$fxsrc")" = 1 ] && ! sed -n '/<libraries>/,/<\/libraries>/p' "$fxsrc" | grep -q pre_processing; then
+  mkdir -p "$TMP"
+  sed -e '/^[[:space:]]*<libraries>[[:space:]]*$/a\
+        <library name="pre_processing" path="libaudiopreprocessing.so"/>' \
+      -e '/^[[:space:]]*<effects>[[:space:]]*$/a\
+        <effect name="agc" library="pre_processing" uuid="aa8130e0-66fc-11e0-bad0-0002a5d5c51b"/>\
+        <effect name="aec" library="pre_processing" uuid="bb392ec0-8d4d-11e0-a896-0002a5d5c51b"/>\
+        <effect name="ns" library="pre_processing" uuid="c06c8400-8e06-11e0-9cb6-0002a5d5c51b"/>' \
+      -e '/^<\/audio_effects_conf>/i\
+    <preprocess>\
+        <stream type="voice_communication">\
+            <apply effect="aec"/>\
+            <apply effect="ns"/>\
+        </stream>\
+    </preprocess>' "$fxsrc" > "$TMP/audio_effects.xml"
+  if sed -n '/<libraries>/,/<\/libraries>/p' "$TMP/audio_effects.xml" | grep -q 'name="pre_processing"' \
+     && [ "$(sed -n '/^[[:space:]]*<effects>[[:space:]]*$/,/<\/effects>/p' "$TMP/audio_effects.xml" | grep -c 'library="pre_processing"')" = 3 ]; then
+    put "$TMP/audio_effects.xml" "$FX" 0644 u:object_r:vendor_configs_file:s0
+  else ui_print "  (the effects list did not change as expected; left as it was)"; fi
+else
+  ui_print "  (this effects list is laid out differently; skipped)"
+fi
+
+# --- Bluetooth speaker: a static overlay on the Bluetooth app's profile switches (A2DP sink, AVRCP controller) ---
+ui_print "- Letting phones play through the Spot over Bluetooth"
+if [ -n "$PRODUCT" ]; then
+  put "$F/AxelBluetooth.apk" "PRODUCT:overlay/AxelBluetooth/AxelBluetooth.apk" 0644 u:object_r:system_file:s0
+  chmod 0755 "$(resolve PRODUCT:overlay/AxelBluetooth)"
+else
+  ui_print "  (no product partition found; skipped)"
+fi
 
 # --- survive LineageOS updates (addon.d): keep the files above that live in /system ---
 # Not the Bluetooth feature: an update brings new, unpatched Bluetooth files, and the feature alone would let scans crash them.
