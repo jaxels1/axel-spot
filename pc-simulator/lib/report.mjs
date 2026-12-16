@@ -96,7 +96,7 @@ export function createReport({ dataDir, version = '', config = () => ({}) }) {
         '',
         `Axel ${version || 'dev'} · brain up ${hours(process.uptime())} · started ${((n) => `${n} ${n === 1 ? 'time' : 'times'}`)(starts.filter((t) => t > Date.now() - 7 * DAY).length)} in 7 days`,
         android ? `Spot: ${[lineage && `LineageOS ${lineage}`, `Android ${android}`, device, built && `built ${built}`].filter(Boolean).join(' · ')}` : `Computer: ${process.platform} (simulator)`,
-        `Kernel ${release()} · up ${hours(uptime())}${bootReason || bootReason2 ? ` · last start: ${bootReason || bootReason2}` : ''}`,
+        `Kernel ${release()} · up ${hours(uptime())}${bootReason || bootReason2 ? ` · Android's boot reason: ${bootReason || bootReason2} (it can stay from an earlier restart)` : ''}`,
       ];
       if (page.at) {
         const bt = page.bluetooth;

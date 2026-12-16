@@ -73,10 +73,11 @@ final class WakeWord {
     /** The wake words chosen in settings (Voice): up to two of WORDS at once, as model file names joined by commas, each
      * heard by its own model on the same shared speech features. Empty: the "hey computer" setting picks one. */
     private volatile String words = "";
-    /** The words that come with jaxels (assets/wake/). hey_computer was trained for jaxels; the others are from the
+    /** The words that come with jaxels (assets/wake/). hey_computer and hey_axel were trained for it; the others are from the
      * Home Assistant wake words community collection (MIT; alexa is Apache 2.0). */
     static final String[] WORDS = { "hey_computer.onnx", "computer_v2.onnx", "alexa.onnx", "jarvis.onnx", "hey_nabu.onnx",
-        "ok_nabu.onnx", "ok_computer.onnx", "hey_friday.onnx", "hey_house.onnx", "wheatley.onnx", "glados.onnx", "marvin.onnx" };
+        "ok_nabu.onnx", "ok_computer.onnx", "hey_friday.onnx", "hey_house.onnx", "wheatley.onnx", "glados.onnx", "marvin.onnx",
+        "hey_axel.onnx" };
     void words(String list) {
         StringBuilder chosen = new StringBuilder();
         int count = 0;

@@ -38,7 +38,7 @@ PACKAGE = 'com.jaxels.spot'
 REPO = 'jaxels1/axel-spot'
 ABI = 'armeabi-v7a'
 WAKE_MODELS = ('hey_computer.onnx', 'computer_v2.onnx', 'alexa.onnx', 'jarvis.onnx', 'hey_nabu.onnx', 'ok_nabu.onnx', 'ok_computer.onnx',
-               'hey_friday.onnx', 'hey_house.onnx', 'wheatley.onnx', 'glados.onnx', 'marvin.onnx')  # WakeWord.WORDS
+               'hey_friday.onnx', 'hey_house.onnx', 'wheatley.onnx', 'glados.onnx', 'marvin.onnx', 'hey_axel.onnx')  # WakeWord.WORDS
 EPOCH = (1980, 1, 1, 0, 0, 0)  # fixed timestamps: the same inputs give the same APK
 
 # The brain is whitelisted file by file so nothing personal (keys, chats, memory) can slip into a public release.
@@ -122,6 +122,8 @@ def wake_parts(folder, build):
         'openWakeWord melspectrogram.onnx and embedding_model.onnx (release v0.5.1): Copyright David Scripka,',
         'Apache License 2.0, https://github.com/dscripka/openWakeWord (https://www.apache.org/licenses/LICENSE-2.0)',
         'hey_computer.onnx ("hey computer"): trained for jaxels with the openWakeWord training notebook, Dec 2026',
+        'hey_axel.onnx ("hey axel"): trained for Axel with the openWakeWord training notebook, Dec 2026; its training',
+        'data includes openWakeWord\'s ACAV100M features (CC BY-NC-SA 4.0), so this model is for non-commercial use',
         'computer_v2.onnx, jarvis.onnx (its jarvis_v2), hey_nabu.onnx (hey_nabu_v2), ok_nabu.onnx, ok_computer.onnx,',
         'hey_friday.onnx, hey_house.onnx, wheatley.onnx, glados.onnx, marvin.onnx (marvin_v2): Home Assistant wake words',
         'community collection, Copyright (c) 2023 Florian Wartner, MIT License,',

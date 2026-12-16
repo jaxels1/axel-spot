@@ -20,6 +20,8 @@ export const WAKE_WORDS = {
   wheatley: { name: 'Wheatley', said: ['wheatley'], heard: /wheat|whitley|wheatly|weekly/i },
   glados: { name: 'GLaDOS', said: ['glados'], heard: /glad|gla ?dos|gladys/i },
   marvin: { name: 'Marvin', said: ['marvin'], heard: /marv/i },
+  // Trained for Axel (Dec 2026); it also wakes on "Axel" alone, and Whisper may write the name a few ways.
+  hey_axel: { name: 'Hey Axel (or Axel)', said: ['hey axel', 'hey axle', 'hey axl', 'axel', 'axle'], heard: /\bax(?:e|i|o)?l|\baxle|excel|accel|acsel/i },
 };
 
 /** The chosen words (known ones, at most two, no repeats); [] when the "hey computer" setting picks the word. */
