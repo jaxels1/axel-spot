@@ -1,7 +1,7 @@
 import { native, onSpot, remote, spot, uuid } from './spot.mjs';
 import { qrMatrix } from './qr.mjs';
 import { AudioIO, base64, rms } from './audio.mjs';
-import { EARLY_MS, HOLD_MS, endOf, heard, nearGate, voiceLevel } from './endpoint.mjs';
+import { EARLY_MS, HOLD_MS, TRANSCRIBE_MS, holdFor, endOf, heard, nearGate, voiceLevel } from './endpoint.mjs';
 import { builtins, clamp } from './eye-dsl.mjs';
 import { DEFAULT_REACTION_MS, ExpressionLifecycle } from './expression-lifecycle.mjs';
 import { installCompanion } from './companion.mjs';
@@ -509,21 +509,25 @@ function secondAssistant() {
   const second = wokenBy.index === 1 ? state.settings?.wakeWords?.second : 'same';
   return second && second !== 'same' ? { assistant: second } : {};
 }
-function hearEarly(recording, now) {
+function hearEarly(recording, now, queued = false) {
   if (!recording.spoke || recording.early === false || recording.hearing || now - recording.lastSpeech < EARLY_MS) return;
   if (recording.early?.lastSpeech === recording.lastSpeech) return;
   const lastSpeech = recording.lastSpeech, id = uuid();
   recording.hearing = true; recording.hearingFor = lastSpeech;
+  // A queued pause gets the same transcription budget as the first one.
+  recording.waitMs = queued ? Math.min(HOLD_MS, now - lastSpeech + TRANSCRIBE_MS - EARLY_MS) : TRANSCRIBE_MS;
   api('hear', { id, audio: base64(joined(recording.chunks)), ...secondAssistant() })
     .then((result) => {
       recording.hearing = false;
       if (result.skip || result.error) { recording.early = false; return; }
-      if (capture !== recording || recording.lastSpeech !== lastSpeech) return;
+      if (capture !== recording) return;
+      if (recording.lastSpeech !== lastSpeech) return hearEarly(recording, performance.now(), true);
       recording.early = { id, lastSpeech };
       // Finished: stop now. Clearly unfinished ("set a timer for…"): wait longer for the rest of this pause.
       // Can't tell: the usual wait, which may already be over while the words were being written down.
       const verdict = endOf(result.text);
-      log(`Listening · early words "${String(result.text || '').trim().slice(0, 160)}" after ${Math.round(performance.now() - lastSpeech)} ms of quiet: ${verdict === 'done' ? 'sounds finished, stopping' : verdict === 'more' ? `unfinished, waiting up to ${HOLD_MS / 1000} s more` : 'can\'t tell, usual wait'}`);
+      if (verdict === 'more') recording.holdMs = holdFor(result.text);
+      log(`Listening · early words "${String(result.text || '').trim().slice(0, 160)}" after ${Math.round(performance.now() - lastSpeech)} ms of quiet: ${verdict === 'done' ? 'sounds finished, stopping' : verdict === 'more' ? `unfinished, allowing ${recording.holdMs / 1000} s total quiet` : 'can\'t tell, usual wait'}`);
       if (verdict === 'done') void finishCapture();
       else if (verdict === 'more') recording.hold = lastSpeech;
       else if (performance.now() - lastSpeech > recording.pause) void finishCapture();

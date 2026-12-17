@@ -50,10 +50,12 @@ export function heard(capture, power, now, gate, counts = true) {
   if (!capture.auto) return false;
   if (!capture.spoke) { capture.why = 'nothing said'; return now - capture.at > (capture.noSpeech || NO_SPEECH_MS); }
   // Words so far clearly unfinished (endOf: 'more', for this very pause): wait longer for the rest.
-  const pause = capture.hold === capture.lastSpeech ? HOLD_MS : capture.pause || 720;
-  // Words still being written down for this pause: wait for them (they end it at once when they sound finished).
-  if (capture.hearing && capture.hearingFor === capture.lastSpeech && now - capture.lastSpeech <= HOLD_MS) return false;
-  capture.why = now - capture.lastSpeech > pause ? `${Math.round(now - capture.lastSpeech)} ms of quiet${pause === HOLD_MS ? ' (held for the rest)' : ''}`
+  const pause = capture.hold === capture.lastSpeech ? (capture.holdMs || HOLD_MS) : capture.pause || 720;
+  // A previous pause can still own the serial transcription slot. Allow one
+  // bounded wait for it and one for this pause, within the recording limit.
+  const budget = capture.hearingFor === capture.lastSpeech && capture.waitMs || TRANSCRIBE_MS;
+  if (capture.hearing && now - capture.lastSpeech <= budget) return false;
+  capture.why = now - capture.lastSpeech > pause ? `${Math.round(now - capture.lastSpeech)} ms of quiet${capture.hold === capture.lastSpeech ? ' (held for the rest)' : ''}`
     : `${Math.round(now - capture.lastLoud)} ms since the last loud sound`;
   return now - capture.lastSpeech > pause || now - capture.lastLoud > pause + SOFT_EXTRA_MS;
 }
@@ -89,7 +91,7 @@ const NOTHING = /^\W*(?:you|thank you|thanks|thanks for watching|bye|okay|ok|um+
 
 // When the words so far are clearly unfinished, listening waits this long in quiet for the rest instead of `pause`:
 // long enough to think of a song's name or a number, short of feeling stuck.
-export const HOLD_MS = 2600;
+export const TRANSCRIBE_MS = 2600, HOLD_MS = 5200;
 
 /** What words written down after a short quiet say about the request: 'done' (a whole request: stop listening now),
  * 'more' (still going: wait up to HOLD_MS for the rest), or 'unsure' (nothing said, or can't tell: the usual wait).
@@ -108,4 +110,10 @@ export function endOf(text) {
 /** Whether words written down after a short quiet sound like a whole request (endOf says 'done'). */
 export function soundsFinished(text) {
   return endOf(text) === 'done';
+}
+
+// Punctuation alone is weaker evidence than an unfinished phrase.
+export function holdFor(text) {
+  const phrase = String(text || '').trim().replace(/[….,;:\-–—]+$/, '').trim();
+  return endOf(phrase) === 'more' ? HOLD_MS : TRANSCRIBE_MS;
 }
