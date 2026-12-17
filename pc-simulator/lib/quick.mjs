@@ -110,8 +110,12 @@ function timerName(label) {
 }
 
 // What to do for a request, or null to ask the model. alarms is the list of timers, alarms and reminders.
+// Doom (public/doom.mjs), said as "run Doom".
+const DOOM = /^run doom$/;
+
 export function quickCommand(text, alarms = [], now = new Date()) {
   const said = plain(text);
+  if (DOOM.test(said)) return { doom: true, reply: '' };
   if (TIME.test(said)) return { reply: `It's ${clock(now)}.` };
   if (DATE.test(said)) return { reply: `It's ${today(now)}.` };
   const list = LIST.exec(said);

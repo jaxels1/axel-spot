@@ -11,7 +11,7 @@ buttons and updates itself from this repository's releases.
 - **Releases:** each one carries `jaxels-spot.apk` and `jaxels-spot.json` (read by the Spot's updater), the TWRP flash
   zip, the uninstall zip, the installer page (`jaxels-spot-flasher.html`) and the third-party notices.
 
-**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.12 (beta).
+**Status: beta.** Every release before v1.0.0 is a beta. The current one is v0.5.13 (beta).
 
 ## In use
 
@@ -25,11 +25,13 @@ The Spot's round screen, from the simulator (the same page the Spot runs), and t
 
 ## Features
 
-- **Its own assistant:** cloud AI or your own home server (Local mode), with web search. It works with or without Home Assistant. Quick requests (timers, volume, music, time) are answered with no AI at all. Spoken answers start sooner: what you said is written down in the pause after you stop, a finished request goes ahead without waiting out the pause, and the answer starts speaking at its first natural break. On a home server, the model reads what goes before your next question while it says the last answer, so it only has to read your question.
+- **Its own assistant:** cloud AI or your own home server (Local mode), with web search. It works with or without Home Assistant. Quick requests (timers, volume, music, time) are answered with no AI at all. Spoken answers start sooner: what you said is written down in the pause after you stop, a finished request goes ahead without waiting out the pause (while a half-finished one, like "set a timer for…", gets more time), and the answer starts speaking at its first natural break. On a home server, the model reads what goes before your next question while it says the last answer, so it only has to read your question.
 - **Live eyes** that react while it listens and talks.
+- **Follow-up only when it asks:** after a reply, it keeps listening without the wake word only when the assistant asked you something ("what's your question?"), not after every answer.
 - **Wake words:** 13 included (Hey Axel, Hey Computer, Computer, Alexa, Jarvis, Hey Nabu, Okay Nabu, OK Computer, Hey Friday, Hey House, Wheatley, GLaDOS, Marvin). Two can listen at once, and the second can use the other assistant (home server or cloud) or Home Assistant's own Assist. While an alarm or timer rings, just say "stop", no wake word needed.
 - **Routines taught by voice:** "When I say movie time, set the volume to 3 and play ocean sounds." Then say "movie time". Routines can also be listed and forgotten by voice.
 - **Morning briefing:** stop an alarm or say "good morning" to hear the time, weather, today's calendar and your next alarm.
+- **Doom:** say "run Doom" and the real game (doomgeneric, compiled to WebAssembly) plays on the round screen with touch controls: the left half walks and turns, the right half fires and turns, USE opens doors, the cross at the top quits. It starts in E1M1, with sound effects but no music. The shareware episode isn't included: the Spot fetches it from id Software's archive the first time and checks it.
 - **Sleep sounds:** 12 kinds made on the device as they play, so they never loop (rain, ocean, wind, stream, fire, crickets, fan, cabin roof, thunderstorm, white, pink and brown noise). Two can play at once. There is also a sleep timer for music ("stop the music in 30 minutes").
 - **Baby monitor:** a paired phone listens to the room live. It is off until you turn it on, and the Spot shows when someone is listening.
 - **Alarms and timers:** ramping alarms, snooze by voice, repeating alarms, your own sounds and a set loudness. Say "skip tomorrow’s alarm" to skip one morning. Say "turn off my alarms" before a trip: they're kept, and "turn my alarms back on" brings them back. Swipe to the alarms screen, or say "show my alarms", to add, change, skip, switch off or delete them by touch.

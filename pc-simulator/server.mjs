@@ -15,6 +15,7 @@ import { normalizeGesture, tuneExpression } from './public/agent-eyes.mjs';
 import { openVosk, recordingWav, speech, transcribe } from './lib/media.mjs';
 import { checkHome, cloudTrouble, homeBase, homeOn, homeParts, rest, useInternetStatus, withHome } from './lib/home-server.mjs';
 import { openRealtime } from './lib/realtime.mjs';
+import { serveWad } from './lib/doom.mjs';
 import { confirmation, musicCommand, plain, quickCommand, spokenDuration, spokenWhen, withoutWake } from './lib/quick.mjs';
 import { HOME_CHARS, QUIET_CHARS, quickNote, textOnly, trimmed } from './lib/conversation.mjs';
 import { deviceCommand, volumeFor, volumeLevel } from './lib/device.mjs';
@@ -460,12 +461,12 @@ const internet = createInternet({ config: () => store.config, onChange: (status)
 useRelay(() => internet.forHomeServer(), () => internet.status());
 useInternetStatus(() => internet.online());
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.ico': 'image/x-icon' };
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.gif': 'image/gif', '.ico': 'image/x-icon', '.wasm': 'application/wasm' };
 const headers = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(self), microphone=(self), speaker-selection=(self)',
   // Frames: only this page's own, and the Home Assistant dashboard passed through on loopback (lib/dashboard.mjs).
-  'Content-Security-Policy': `default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; frame-src 'self' http://localhost:${Number(process.env.JAXELS_DASH_PORT) || 8124}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+  'Content-Security-Policy': `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; media-src 'self' blob: data:; frame-src 'self' http://localhost:${Number(process.env.JAXELS_DASH_PORT) || 8124}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
 };
 const json = (response, status, value) => { response.writeHead(status, { ...headers, 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
 const message = (error) => {
@@ -507,6 +508,14 @@ const FOLLOW_ON = 'Questions follow on from the conversation: "how many people l
 // turned away is worse than a false wake let through.
 const NOTHING_SAID = /^\W*(?:you|thank you|thanks|thanks for watching|bye|okay|ok|um+|uh+|hmm+|mm+)\W*$/i;
 const clampFollowUp = (seconds) => Math.min(15, Math.max(0, Number(seconds) || 0));
+// After a reply the Spot listens again without the wake word only when the reply wants an answer: the model ends it with
+// [[listen]], or it ends on a question ("Which city?"). A reply that just answers ("It's 3 o'clock.") ends the turn.
+// The home model answered "I have a question." with just "Okay." (Dec 15 2026), so the prompt shows that very case.
+const listenPrompt = 'When you need an answer from them right away, because you asked them something or they said they want something without saying what ("I have a question", "search something up"), ask for it and end your reply with [[listen]], for example: "Sure, what\'s your question? [[listen]]". Never answer that with just "Okay."';
+// [[listen]] asks for an answer. The listening eyes ([[listening]], a feeling cue) do too: put on at the end of a reply,
+// they wait for one; the model also wrote them in its place.
+const LISTEN_CUE = /^\s*listen\s*$/i, LISTENING_CUE = /^\s*listening\b/i;
+const endsAsking = (text) => /\?["'”’)\]]*\s*$/.test(String(text).replace(CUE_PATTERN, ' ').trim());
 
 // What is going on, for the model: the music and the timers, alarms and reminders that are set.
 function situation(now = new Date()) {
@@ -525,7 +534,7 @@ function situation(now = new Date()) {
 /** The model's instructions. On the home model they never change from turn to turn (the clock rides in the note before
  * each question), so it reads them once and keeps them. */
 function systemPrompt(config, local, voiced, clock = '', now = '') {
-  return `${config.personality}\nUse tools for real actions.${local ? ' Most questions need no tool: answer them in words. Call a tool only when the question asks for exactly what that tool does.' : ''} To play music, call play_music; never say music is playing unless play_music returned it. For arithmetic, call calculate. ${FOLLOW_ON}${hesitationPrompt} ${local ? `${localPerformancePrompt()} ${localSearchPrompt}` : `${animationPrompt(config)} ${performancePrompt()} ${searchPrompt}`}${voiced ? ` ${screenPrompt}` : ''} ${timePrompt} ${lengthPrompt} Ask for a place if weather is ambiguous. Do not guess a tool result.${replyLanguage(config)} ${local ? 'A note before each question gives the local date and time and what is going on: use it only when it is needed, never repeat it. Your answers are spoken aloud: plain sentences only, no markdown, asterisks or emoji.' : `${clock}${now ? ` ${now}` : ''}`}`;
+  return `${config.personality}\nUse tools for real actions.${local ? ' Most questions need no tool: answer them in words. Call a tool only when the question asks for exactly what that tool does.' : ''} To play music, call play_music; never say music is playing unless play_music returned it. For arithmetic, call calculate. ${FOLLOW_ON}${hesitationPrompt} ${local ? `${localPerformancePrompt()} ${localSearchPrompt}` : `${animationPrompt(config)} ${performancePrompt()} ${searchPrompt}`}${voiced ? ` ${screenPrompt}` : ''} ${listenPrompt} ${timePrompt} ${lengthPrompt} Ask for a place if weather is ambiguous. Do not guess a tool result.${replyLanguage(config)} ${local ? 'A note before each question gives the local date and time and what is going on: use it only when it is needed, never repeat it. Your answers are spoken aloud: plain sentences only, no markdown, asterisks or emoji.' : `${clock}${now ? ` ${now}` : ''}`}`;
 }
 
 // The home model reads its instructions and tools (about 2,200 tokens) in 8 to 19 s on the home server's CPU, and
@@ -581,7 +590,9 @@ const timeNote = (date, now) => ({ role: 'user', note: true, hint: true, text: `
 // they can be read ahead (readNoteAhead). A question with other hints carries on from the last one it shares.
 // The answer itself first, in a few words, as people say it ("About 384,400 kilometres."), which is also the first thing
 // the voice can say.
-const SHORT = 'Answer the next question in one or two short sentences, the answer itself first, in a few words.';
+// The home model answered "I have a question for you." with the time in New York, an earlier question (Dec 15 2026):
+// the note right before each question is what it follows best, so it says what to do then.
+const SHORT = 'Answer the next question in one or two short sentences, the answer itself first, in a few words. If it only says they have a question or want something, without saying what, ask what it is and end with [[listen]].';
 const NO_SEARCH = 'The next question needs no web search: answer it from your own knowledge.';
 const SEARCH_NOW = 'The next question needs current information: use web_search for it, then answer from the results.';
 const hintOf = (hint) => ({ role: 'user', note: true, hint: true, text: `(${hint.trim()})` });
@@ -840,6 +851,7 @@ async function turn(session, input) {
   ({ saved, config, atHome } = await turnConfig(input));
   if (atHome && Object.values(atHome).some(Boolean)) emit('log', { text: `Home server · ${Object.keys(atHome).filter((part) => atHome[part]).join(', ')}` });
   let voice = config;
+  let wantsAnswer = false, replyText = '', replyRaw = '';
   let voiceFailed = false, batch = [], wordsSaid = false, screenCued = false, pictured = false, listWanted = false, listed = false, numberWanted = false, numbered = false;
   const say = (sentence) => {
     // Cues ride inside their sentence so the face acts them as the words are heard; the voice never reads them.
@@ -900,8 +912,11 @@ async function turn(session, input) {
   // Cues such as [[curious]] are stripped from the words and sent to the face in stream order.
   const cues = cueFilter((value) => {
     if (firstToken) { firstToken = false; metric('First text'); }
-    emit('delta', { text: value }); pipeline.append(value);
+    emit('delta', { text: value }); pipeline.append(value); replyText += value; replyRaw += value;
   }, (raw) => {
+    replyRaw += `[[${raw}]]`;
+    if (LISTEN_CUE.test(raw)) { wantsAnswer = true; return; }
+    if (LISTENING_CUE.test(raw)) wantsAnswer = true;
     let shown = parseScreenCue(raw);
     // Asked for a list, it sometimes put up a picture of each thing instead ("[[picture: jupiter]] Jupiter, [[picture:
     // saturn]] Saturn"): the first becomes the list, the others go.
@@ -978,7 +993,9 @@ async function turn(session, input) {
       if (note) remember(session, [...session.history, note]);
       return;
     }
-    if (quick.music === 'play') {
+    // Doom: the page runs it (public/doom.mjs), with the shareware episode from /api/doom/wad; nothing is said.
+    if (quick.doom) { toPages('doom', {}); busy = true; }
+    else if (quick.music === 'play') {
       try {
         const found = await findAnything(config, quick.query, signal), tracks = found.tracks;
         if (signal.aborted) return;
@@ -1147,7 +1164,7 @@ async function turn(session, input) {
       }
       if (signal.aborted) return false;
       // A retry on the home server does not repeat what you said.
-      if (text !== echoed) { echoed = text; emit('transcript', { text, side: 'user' }); }
+      if (text !== echoed) { echoed = text; emit('transcript', { text, side: 'user' }); emit('log', { text: `Heard · "${text.slice(0, 200)}"` }); }
       // A quick request stops the model (Gemini may already be answering the recording); what it wrote stays held.
       // Just after "Which song?", a short answer is the song.
       const askedSong = Date.now() - (session.songAsked || 0) < 30_000;
@@ -1287,9 +1304,12 @@ async function turn(session, input) {
     if (voiced && screenCued && !wordsSaid && !signal.aborted) { delta('Here you go.'); speakNow(); }
     await playQueue;
     metric('Turn complete');
-    // After a reply the Spot listens a few seconds more for a follow-up, without the wake word; not after music or
-    // microphone mode starts, nor when nothing was said.
-    emit('done', { followUp: visible && !busy && clampFollowUp(saved.followUp) > 0 });
+    // After a reply that wants an answer (listenPrompt), the Spot listens a few seconds more without the wake word; not
+    // after music or microphone mode starts, nor when nothing was said.
+    const followUp = visible && !busy && clampFollowUp(saved.followUp) > 0 && (wantsAnswer || endsAsking(replyText));
+    // For debugging: the reply as the model wrote it, cues included, and why the Spot does or does not listen again.
+    if (replyRaw.trim()) emit('log', { text: `Reply · "${replyRaw.trim().replace(/\s+/g, ' ').slice(0, 300)}" · listens again: ${followUp ? (wantsAnswer ? 'yes, it asked to' : 'yes, it ends on a question') : busy ? 'no, music or a device action' : clampFollowUp(saved.followUp) ? 'no, it did not ask to' : 'no, follow-up is off'}` });
+    emit('done', { followUp });
   };
 
   try {
@@ -1474,6 +1494,8 @@ async function api(request, response, url) {
     else session.realtime?.push(data);
     return json(response, 200, {});
   }
+  // Doom's shareware episode, fetched from id Software's archive the first time and kept (lib/doom.mjs).
+  if (request.method === 'GET' && url.pathname === '/api/doom/wad') return serveWad(directory, request, response, (text) => toPages('log', { text }));
   // A song's audio or cover, from the home server's music service (lib/music.mjs).
   const relay = /^\/api\/music\/(audio|art)\/([\w-]{11})$/.exec(url.pathname);
   if (request.method === 'GET' && relay) return relayMusic(store.config, relay[1], relay[2], request, response, headers);

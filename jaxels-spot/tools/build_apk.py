@@ -43,7 +43,7 @@ EPOCH = (1980, 1, 1, 0, 0, 0)  # fixed timestamps: the same inputs give the same
 
 # The brain is whitelisted file by file so nothing personal (keys, chats, memory) can slip into a public release.
 BRAIN_FILES = ['server.mjs', 'package.json']
-BRAIN_DIRS = {'lib': ('.mjs', '.py'), 'public': ('.mjs', '.html', '.css', '.svg', '.png', '.gif', '.json', '.woff2')}
+BRAIN_DIRS = {'lib': ('.mjs', '.py'), 'public': ('.mjs', '.html', '.css', '.svg', '.png', '.gif', '.json', '.woff2', '.wasm')}
 SECRET_PATTERNS = [re.compile(rb'AIza[0-9A-Za-z_\-]{35}'), re.compile(rb'sk-[A-Za-z0-9]{20,}'),
                    re.compile(rb'gh[pousr]_[A-Za-z0-9]{30,}'), re.compile(rb'-----BEGIN [A-Z ]*PRIVATE KEY-----')]
 # The one private key the brain may carry: AirPlay's public AirPort key (published in 2011, in every open AirPlay
@@ -71,6 +71,11 @@ ALAC decoding (lib/alac.mjs) follows Apple's open-source ALAC decoder, https://g
 Copyright (c) 2011 Apple Inc. Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 lib/alac.mjs is a JavaScript rewrite of its decoding steps (adaptive Golomb decoding, the adaptive predictor, stereo
 un-mixing), not a copy of its files.
+
+Doom (public/doom/doom.wasm) is doomgeneric, https://github.com/ozkl/doomgeneric (from id Software's Doom source and
+Chocolate Doom), built by tools/build_doom.py with this project's platform layer, doom/doomgeneric_axel.c.
+Licensed under the GNU General Public License, version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+The game's data, the shareware episode, is not included: the Spot fetches it from id Software's archive when asked.
 '''
 
 

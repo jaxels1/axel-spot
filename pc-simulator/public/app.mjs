@@ -1,7 +1,7 @@
 import { native, onSpot, remote, spot, uuid } from './spot.mjs';
 import { qrMatrix } from './qr.mjs';
 import { AudioIO, base64, rms } from './audio.mjs';
-import { EARLY_MS, heard, nearGate, soundsFinished, voiceLevel } from './endpoint.mjs';
+import { EARLY_MS, HOLD_MS, endOf, heard, nearGate, voiceLevel } from './endpoint.mjs';
 import { builtins, clamp } from './eye-dsl.mjs';
 import { DEFAULT_REACTION_MS, ExpressionLifecycle } from './expression-lifecycle.mjs';
 import { installCompanion } from './companion.mjs';
@@ -9,6 +9,7 @@ import { showSearchResult } from './search-result.mjs';
 import { MusicPlayer } from './music.mjs';
 import { createPlayerView } from './player-view.mjs';
 import { createMicScreen } from './mic-screen.mjs';
+import { createDoom } from './doom.mjs';
 import { TextPerformer, cueFilter, firstImpression, parseCue } from './performance.mjs';
 import { Screen, listItems, numberIn, parseScreenCue } from './screen.mjs';
 import { normalizeGesture, tuneExpression } from './agent-eyes.mjs';
@@ -46,6 +47,7 @@ let wakeAsked = null, wakeStrict = false, wakeHey = null, chimeUntil = 0, music 
 // Microphone mode (below, at askedMicMode): { phase: waiting | connecting | on | ending, muted }, or null.
 let micState = null, micCovered = false, micWaiting = 0, micEnding = 0;
 const micScreen = remote ? null : createMicScreen($('mic-screen'));
+let doom = null;
 const transmissions = { realtime: { pending: 0, task: Promise.resolve(), epoch: 0 }, wake: { pending: 0, task: Promise.resolve(), epoch: 0 } };
 
 function note(text, error = false, id = 'feedback') {
@@ -57,6 +59,8 @@ function log(text) {
   const list = $('activity-log'); list.append(row);
   while (list.children.length > 90) list.firstElementChild.remove();
   list.scrollTop = list.scrollHeight;
+  // The Spot's log gets it too (adb logcat, "page:"), for debugging.
+  if (spot) console.info(text);
 }
 
 // Problem reports (lib/report.mjs): the Spot's page tells the brain its errors and its state, so a tester's report has them.
@@ -486,7 +490,9 @@ function onMic(bytes) {
   else if (capture.chunks.length < 430) capture.chunks.push(bytes);
   const counts = now >= chimeUntil;
   if (counts && !capture.followUp) voiceLevel(capture, power, state.settings.vad);
-  if (heard(capture, power, now, capture.followUp ? nearGate(state.settings.vad, lastVoice) : state.settings.vad, counts)) void finishCapture();
+  if (heard(capture, power, now, capture.followUp ? nearGate(state.settings.vad, lastVoice) : state.settings.vad, counts)) {
+    log(`Listening · stopped${capture.followUp ? ' (follow-up)' : ''}: ${capture.why} · ${((now - capture.at) / 1000).toFixed(1)} s in all · loudest ${(capture.peak || 0).toFixed(4)}, gate ${state.settings.vad}, quietest ${(capture.floor || 0).toFixed(4)}`); void finishCapture();
+  }
   else if (!capture.native) hearEarly(capture, now);
 }
 
@@ -507,14 +513,20 @@ function hearEarly(recording, now) {
   if (!recording.spoke || recording.early === false || recording.hearing || now - recording.lastSpeech < EARLY_MS) return;
   if (recording.early?.lastSpeech === recording.lastSpeech) return;
   const lastSpeech = recording.lastSpeech, id = uuid();
-  recording.hearing = true;
+  recording.hearing = true; recording.hearingFor = lastSpeech;
   api('hear', { id, audio: base64(joined(recording.chunks)), ...secondAssistant() })
     .then((result) => {
       recording.hearing = false;
       if (result.skip || result.error) { recording.early = false; return; }
       if (capture !== recording || recording.lastSpeech !== lastSpeech) return;
       recording.early = { id, lastSpeech };
-      if (soundsFinished(result.text)) void finishCapture();
+      // Finished: stop now. Clearly unfinished ("set a timer for…"): wait longer for the rest of this pause.
+      // Can't tell: the usual wait, which may already be over while the words were being written down.
+      const verdict = endOf(result.text);
+      log(`Listening · early words "${String(result.text || '').trim().slice(0, 160)}" after ${Math.round(performance.now() - lastSpeech)} ms of quiet: ${verdict === 'done' ? 'sounds finished, stopping' : verdict === 'more' ? `unfinished, waiting up to ${HOLD_MS / 1000} s more` : 'can\'t tell, usual wait'}`);
+      if (verdict === 'done') void finishCapture();
+      else if (verdict === 'more') recording.hold = lastSpeech;
+      else if (performance.now() - lastSpeech > recording.pause) void finishCapture();
     }, () => { recording.hearing = false; recording.early = false; });
 }
 
@@ -611,9 +623,9 @@ async function startCapture(automatic = false, followUp = 0) {
     note(spot ? 'Listening needs a Gemini key: add it in Connections from your phone.'
       : 'Browser speech is unavailable here. Select a speech service in Voice, or use Chrome or Edge.', true); return;
   }
-  // On the Spot, listening ends after 1.3 s of quiet: long enough for a breath or a pause between words ("play…
-  // best day of my life"). See endpoint.mjs.
-  const recording = { native, auto: automatic, pause: spot ? 1300 : 720, chunks: [], at: performance.now(), spoke: false, browser: !native && settings.stt.service === 'browser' && Boolean(BrowserRecognition),
+  // On the Spot, listening ends after 1.8 s of quiet when the words can't tell (1.3 s cut people off mid-thought, Dec 15);
+  // a whole request ends sooner, as soon as its words are back (endpoint.mjs, endOf).
+  const recording = { native, auto: automatic, pause: spot ? 1800 : 720, chunks: [], at: performance.now(), spoke: false, browser: !native && settings.stt.service === 'browser' && Boolean(BrowserRecognition),
     followUp: followUp > 0, noSpeech: followUp > 0 ? followUp * 1000 : 0 };
   capture = recording;
   useStandardFace(); buttonSpeech(true); setMode('listening'); note('');
@@ -973,8 +985,11 @@ function receive(event) {
       if (data.action === 'lyrics' || data.action === 'cover') playerView?.lyrics(data.action === 'lyrics');
       // While a video plays, pause, resume, seek and stop are for it.
       else if (data.action !== 'play' && videoScreen?.command(data)) break;
+      // Doom: "stop" or "pause" quits it.
+      else if (doom?.on && (data.action === 'stop' || data.action === 'pause')) doom.stop(`music ${data.action}`);
       else { if (data.action === 'play') videoScreen?.close('music'); music.command(data); }
       break;
+    case 'doom': if (!remote) { videoScreen?.close('music'); doom ??= createDoom({ element: $('doom'), music, log }); doom.start(); } break;
     case 'alarm': if (micState) endMic(); if (remote) { log(`${data.alarm.kind} fired · ${data.alarm.label}`); void companion.refreshRecords(); } else playAlarm(data.alarm); break;
     case 'alarms_changed': if (glance?.kind === 'alarms' && !glance.editing) void glance.open('alarms'); // falls through
     case 'memory_changed': void companion.refreshRecords(); break;

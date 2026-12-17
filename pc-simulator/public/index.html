@@ -83,6 +83,8 @@
         <div id="bedtime-cover" class="bedtime-cover" aria-hidden="true"></div>
         <div id="sunrise" class="sunrise" aria-hidden="true" hidden></div>
         <div id="ring" class="ring" role="alertdialog" aria-label="Alarm" hidden><p class="ring-time"></p><p class="ring-label"></p><div class="ring-buttons"><button type="button" class="ring-snooze">Snooze</button><button type="button" class="ring-stop">Stop</button></div></div>
+        <!-- Doom (doom.mjs). -->
+        <div id="doom" class="doom" aria-hidden="true" hidden></div>
         <div id="mic-screen" class="mic-screen" role="status" hidden>
           <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>
           <p class="mic-caption"></p>
@@ -468,7 +470,7 @@
           <label>Voice activity threshold<input id="vad" type="number" min="0.005" max="0.16" step="0.001"></label>
           <label class="span-2">Vosk model folder<input id="vosk-model" placeholder="Absolute path to an extracted Vosk model"></label>
           <label>Vosk Python executable<input id="vosk-python" placeholder="python"></label>
-          <label>Follow-up listening (seconds the Spot keeps listening after a reply, without the wake word; 0 turns it off)<input id="follow-up" type="number" min="0" max="15" step="1"></label>
+          <label>Follow-up listening (seconds the Spot keeps listening, without the wake word, after a reply that asks you something; 0 turns it off)<input id="follow-up" type="number" min="0" max="15" step="1"></label>
           <label class="check"><input id="pop-gate" type="checkbox"> Filter unmute pops</label>
           <fieldset class="span-2 sounds">
             <legend>Your own sounds</legend>

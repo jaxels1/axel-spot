@@ -398,6 +398,12 @@ html.spot .player { inset: 0; width: 100%; height: 100%; }
 .player.vinyl.popping [data-music="next"] { transition-delay: .28s; }
 .player.vinyl.popping .lyrics-button { transition-delay: .34s; }
 
+/* Doom (doom.mjs): over everything but the alarm. */
+.doom { position: absolute; inset: 9px; border-radius: 50%; overflow: hidden; z-index: 25; background: #000; opacity: 0; transition: opacity .35s ease; }
+html.spot .doom { inset: 0; }
+.doom.on { opacity: 1; }
+.doom canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+
 /* Microphone mode (mic-screen.mjs): a microphone in place of the eyes; red and crossed out while muted. */
 .mic-screen { --u: 1px; position: absolute; inset: 9px; width: calc(100% - 18px); height: calc(100% - 18px); border-radius: 50%;
   background: #000; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
