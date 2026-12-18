@@ -5,14 +5,16 @@
 //  - the other lines are dimmer and softer the further they are from it (blurred with a text shadow, which is cheap,
 //    never with a CSS filter, which is very slow on the Spot), and the list glides to keep the sung line in the middle;
 //  - a long break between lines shows three breathing dots.
-// Lyrics come from the home server (lib/music.mjs, /api/music/lyrics). Most are timed line by line; when a line has no
-// word times (line.words), each word's time is estimated: the line's time is shared out by syllables, at most
+// Lyrics come from the home server (lib/music.mjs, /api/music/lyrics). Most are timed line by line; the home server's
+// Whisper then listens to the song once and times each word (a minute or two: until then the lyrics say pending, and
+// they are asked again every RECHECK_MS while the song plays, then swapped in). When a line has no word times
+// (line.words), each word's time is estimated: the line's time is shared out by syllables, at most
 // SYLLABLE_MS each, so a fast line fills as it is sung and a line before a long break does not crawl.
 // Cheap on the Spot: the words are laid out once per song; the sweep redraws at most 30 times a second, and only the
 // sung line's words; while jaxels' eyes are up (busy) there is no sweep at all, only a timer for the next line, so the
 // eyes' animation and this one never run at once. Everything is worked out from the song's own playback position,
 // so pause, seek, a new song or coming back from the eyes picks up exactly where the song is.
-const SYLLABLE_MS = 520, GAP_MS = 5000, LEAD_MS = 120, FRAME_MS = 33;
+const SYLLABLE_MS = 520, GAP_MS = 5000, LEAD_MS = 120, FRAME_MS = 33, RECHECK_MS = 30000, RECHECKS = 8;
 
 /** A word's syllables, roughly: groups of vowels, a silent final e left out. At least one. */
 export function syllables(word) {
@@ -57,11 +59,12 @@ export function createLyricsView(root, music, api) {
   const track = root.querySelector('.lyrics-track'), status = root.querySelector('.lyrics-status');
   const cache = new Map();
   let id = '', lines = [], rows = [], active = -2, frame = 0, timer = 0, open = false, synced = false, asked = 0;
-  let busy = false, drawn = 0;
+  let busy = false, drawn = 0, recheck = 0;
 
   function say(text) { status.textContent = text; status.hidden = !text; track.hidden = Boolean(text); }
 
   async function load(song) {
+    clearTimeout(recheck);
     id = song?.id || ''; lines = []; rows = []; active = -2; track.replaceChildren();
     if (!id) return say('');
     say('Finding the lyrics…');
@@ -76,10 +79,28 @@ export function createLyricsView(root, music, api) {
     if (ask !== asked) return;
     if (!lyrics) return say('The lyrics could not be loaded.');
     if (!lyrics.lines?.length) return say('No lyrics for this song.');
-    cache.set(id, lyrics);
-    if (cache.size > 30) cache.delete(cache.keys().next().value);
-    synced = lyrics.synced; lines = layout(lyrics);
+    apply(lyrics);
+    if (lyrics.pending) recheck = setTimeout(() => void again(ask, 1), RECHECK_MS);
+  }
+
+  // Shows these lyrics (kept for the song once each word's time is known, or it never will be).
+  function apply(lyrics) {
+    if (!lyrics.pending) {
+      cache.set(id, lyrics);
+      if (cache.size > 30) cache.delete(cache.keys().next().value);
+    }
+    stop();
+    synced = lyrics.synced; lines = layout(lyrics); rows = []; active = -2; track.replaceChildren();
     build(); say(''); tick(true);
+  }
+
+  // The word times, once the home server has them: the same song's lyrics, asked again.
+  async function again(ask, count) {
+    let lyrics = null;
+    try { lyrics = await api(`music/lyrics?id=${id}`); } catch {}
+    if (ask !== asked) return;
+    if (lyrics?.lines?.length && !lyrics.pending) return apply(lyrics);
+    if (count < RECHECKS) recheck = setTimeout(() => void again(ask, count + 1), RECHECK_MS);
   }
 
   function build() {

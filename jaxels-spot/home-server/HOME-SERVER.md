@@ -20,6 +20,12 @@ listens or talks. It uses YouTube Music without an account (ytmusicapi to search
 against YouTube's terms of service; a change at YouTube can break it until the next update (the service updates both
 each time it starts: restart it with `docker restart jaxels-music`).
 
+The player's lyrics come timed line by line (from YouTube Music or LRCLIB). The music service then has this server's
+Whisper listen to the song once, in pieces of about 10 seconds, and times each word to the singing; a line then starts
+where its first word is sung. It takes a minute or two per song (the next song is done while the current one plays),
+the result is kept in the music service's data (`/data/words`), and it waits while the Spot is listening or answering,
+so Whisper stays free for you. It uses the Whisper model already loaded; nothing else is downloaded.
+
 The home server runs these free programs, all on the CPU (no GPU needed):
 
 | Part | Program | Port |

@@ -86,22 +86,34 @@ export async function moreMusic(config, id) {
   return clean((await ask(config, `/radio?id=${id}`)).tracks);
 }
 
-/** The song's lyrics: { synced, source, lines: [{ t, end, text, words? }] }, times in ms (null when only the words are
- * known). lines is empty when there are none. */
+// The home server's Whisper model, for the music service to time each word of a song's lyrics by ear (its /lyrics).
+const speechModel = (config) => encodeURIComponent(String(config.homeServer?.speechModel || '').slice(0, 100));
+
+/** The song's lyrics: { synced, source, lines: [{ t, end, text, words? }], pending }, times in ms (null when only the
+ * words are known). lines is empty when there are none. pending: each word's time is still being worked out (ask
+ * again in a while). */
 export async function lyricsFor(config, id) {
   if (!VIDEO.test(id || '')) throw new Error('Bad song id.');
-  const found = await ask(config, `/lyrics?id=${id}`, undefined, 25000);
+  const found = await ask(config, `/lyrics?id=${id}&model=${speechModel(config)}`, undefined, 25000);
   const time = (value) => Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
   const lines = (Array.isArray(found.lines) ? found.lines : []).slice(0, 400).map((line) => ({
     t: time(line?.t), end: time(line?.end), text: clip(line?.text, 300),
     ...(Array.isArray(line?.words) ? { words: line.words.slice(0, 80).map((word) => ({ t: time(word?.t), end: time(word?.end), text: clip(word?.text, 60) })) } : {}),
   })).filter((line) => line.text);
-  return { synced: found.synced === true && lines.every((line) => line.t !== null), source: clip(found.source, 60), lines };
+  return { synced: found.synced === true && lines.every((line) => line.t !== null), source: clip(found.source, 60), lines,
+    ...(found.words === 'pending' ? { pending: true } : {}) };
+}
+
+/** The Spot is listening or about to answer: the music service's word timing leaves the home server's Whisper alone
+ * for a while (its /hold). Not waited for; nothing happens without a home server. */
+export function holdWordTiming(config) {
+  if (!homeBase(config)) return;
+  void ask(config, '/hold?ms=30000', undefined, 1500).catch(() => {});
 }
 
 /** Asks the music service to find the song's audio now, so it starts at once when its turn comes. */
 export async function prepareMusic(config, id) {
-  if (VIDEO.test(id || '')) await ask(config, `/prepare?id=${id}`, undefined, 5000).catch(() => {});
+  if (VIDEO.test(id || '')) await ask(config, `/prepare?id=${id}&model=${speechModel(config)}`, undefined, 5000).catch(() => {});
 }
 
 /** Passes a song's audio (kind 'audio', with seeking) or its cover (kind 'art') from the music service to the page. */

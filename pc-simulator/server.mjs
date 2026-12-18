@@ -22,7 +22,7 @@ import { deviceCommand, volumeFor, volumeLevel } from './lib/device.mjs';
 import { findPicture, sendPicture } from './lib/pictures.mjs';
 import { stepLine, stepsCommand, stepsFrom } from './lib/steps.mjs';
 import { listItems, parseScreenCue, pictureAsked, screenAsk, screenHint } from './public/screen.mjs';
-import { findMusic, lyricsFor, moreMusic, musicPick, prepareMusic, relayMusic, useRelay } from './lib/music.mjs';
+import { findMusic, holdWordTiming, lyricsFor, moreMusic, musicPick, prepareMusic, relayMusic, useRelay } from './lib/music.mjs';
 import { isStreamId, podcastTracks, radioKind, radioTracks, relayStream, sourceOf, streamInfo } from './lib/radio.mjs';
 import { createInternet } from './lib/internet.mjs';
 import { createSpotify } from './lib/spotify.mjs';
@@ -1743,6 +1743,7 @@ async function api(request, response, url) {
   if (action === 'POST /api/wake-check') {
     const config = store.config;
     if (!homeOn(config)) return json(response, 200, { checked: false });
+    holdWordTiming(config);
     try {
       const said = await transcribe(withHome(config, { stt: true }), string(input.clip, 200_000), AbortSignal.timeout(3000));
       return json(response, 200, { checked: true, heard: wakeHeardFor(said, string(input.word, 40)) });
@@ -1750,7 +1751,7 @@ async function api(request, response, url) {
   }
   const session = sessionFrom(url);
   const emit = (type, data) => send(session, type, data);
-  if (action === 'POST /api/hear') return json(response, 200, await hearEarly(session, input));
+  if (action === 'POST /api/hear') { holdWordTiming(store.config); return json(response, 200, await hearEarly(session, input)); }
   if (action === 'POST /api/turn') { turnsRunning++; void turn(session, input).finally(() => { turnsRunning--; }); return json(response, 202, {}); }
   if (action === 'POST /api/interrupt') {
     session.turn?.abort(); session.realtime?.interrupt(Number(input.playedMs) || 0); session.camera?.abort();
