@@ -33,7 +33,8 @@ export const defaults = {
   airplay: { on: true },
   // Glance screens (lib/glance.mjs): the town for the weather and rain map (blank: Home Assistant's home location), and
   // degrees: auto (Fahrenheit in the US and a few others), c or f.
-  weather: { place: '', units: 'auto' },
+  // at: where the town is, "latitude,longitude,country", kept when it was set by voice and checked on a map (lib/town.mjs).
+  weather: { place: '', units: 'auto', at: '' },
   // Calendar links in iCal format (lib/ical.mjs), shown with Home Assistant's calendars.
   calendars: { links: [] },
   // The look (public/look.mjs): the eyes' colour theme and the screens' font.
@@ -214,6 +215,9 @@ export function openStore(directory) {
       next.calendars.links = (Array.isArray(next.calendars.links) ? next.calendars.links : []).map((link) => string(link, 400).trim()).filter(Boolean).slice(0, 6);
       for (const link of next.calendars.links) { try { icalUrl(link); } catch { throw new Error(`"${link.slice(0, 60)}" is not a calendar link. It starts with https:// or webcal://.`); } }
       next.weather.place = string(next.weather.place, 80).replace(/[^\p{L}\p{N} ,.'’-]+/gu, '').trim();
+      // A town typed in Settings is looked up by name again; the spot found by voice goes with the old name.
+      if (next.weather.place !== String(config.weather?.place || '').trim() && typeof input?.weather?.at !== 'string') next.weather.at = '';
+      if (!/^-?\d{1,2}(?:\.\d+)?,-?\d{1,3}(?:\.\d+)?,[A-Z]{0,2}$/.test(next.weather.at) || !next.weather.place) next.weather.at = '';
       if (!['auto', 'c', 'f'].includes(next.weather.units)) next.weather.units = config.weather?.units || 'auto';
       for (const kind of ['alarm', 'timer']) { const n = Math.round(Number(next.ring[kind])); next.ring[kind] = n >= 10 && n <= 100 ? n : 0; }
       next.mqtt.url = string(next.mqtt.url, 200).trim();

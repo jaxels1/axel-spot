@@ -919,7 +919,7 @@ function receive(event) {
     case 'monitor': monitorListeners(Number(data.listeners) || 0); break;
     case 'sounds': state.sounds = data.sounds || []; state.hasAlarmSound = state.sounds.includes('alarm'); loadOwnSounds(); break;
     case 'photos': if (!remote) { photosAsked = data.show === true; if (!photosAsked) photoFrame?.hide(); lastInteraction = performance.now(); updateFace(true); } break;
-    case 'glance': if (!remote) { if (data.kind) void glance?.open(data.kind, { list: data.list, view: data.view, place: data.place }); else glance?.close(); } break;
+    case 'glance': if (!remote) { if (data.kind) void glance?.open(data.kind, { list: data.list, view: data.view, place: data.place, town: data.town, ask: data.ask }); else glance?.close(); } break;
     // Home Assistant's Announce (lib/ha-mqtt.mjs): the chime, then the words in jaxels' voice.
     // From the ESPHome device (lib/esphome.mjs) it may come as Home Assistant's own recording (data), and the brain is
     // told once it has been heard (id), which Home Assistant waits for.
@@ -1410,8 +1410,33 @@ const photosOn = () => state.settings?.photos?.on === true;
 const photoFrame = !remote && $('photo-frame') ? createPhotoFrame({ element: $('photo-frame'), fetchJson: (path) => api(path), post: (path, input) => api(path, input), settings: () => state.settings?.photos || {}, log,
   onTap: () => { photosAsked = false; lastInteraction = performance.now(); updateFace(true); } }) : null;
 // Glance screens (public/glance.mjs, lib/glance.mjs) over the face.
+// The eyes lead them: they move aside or up (style.css, data-glance-eyes) and keep looking where the screen says,
+// renewing the look before it fades (the eyes' 'pointer' attention lasts about a second).
+let glanceLook = 0;
 const glance = !remote && $('glance') ? createGlance({ element: $('glance'), fetchJson: (path) => api(path), post: (path, input) => api(path, input), log,
-  onChange: (open) => { lastInteraction = performance.now(); updateFace(true); } }) : null;
+  onChange: (open) => { lastInteraction = performance.now(); updateFace(true); },
+  eyes: (pose, look) => {
+    const bezel = shell.parentElement;
+    if (pose) bezel.dataset.glanceEyes = pose; else delete bezel.dataset.glanceEyes;
+    clearInterval(glanceLook);
+    if (!look) return;
+    const send = () => sendShell('attend', { kind: 'pointer', x: look.x, y: look.y });
+    send(); glanceLook = setInterval(send, 800);
+  },
+  flick: (direction) => { if (baseMode !== 'muted') sendShell('gesture', { gesture: 'look', x: direction > 0 ? .8 : -.8, y: 0, strength: .7, duration_ms: 700, source: 'auto' }); },
+  // "Which town are you in?": said, then the Spot listens for the answer once the words are out (as after a question).
+  voice: ({ text, listen }) => {
+    if (!text || muted) return;
+    audio.enqueue({ text });
+    if (!listen) return;
+    const until = performance.now() + 30000;
+    const again = () => {
+      if (capture || muted || currentTurn || micState || alarmOn()) return;
+      if (played || audio.pending || performer.busy) { if (performance.now() < until) setTimeout(again, 200); return; }
+      void startCapture(true, 8);
+    };
+    setTimeout(again, 400);
+  } }) : null;
 // Bedtime (public/bedtime.mjs): only on the Spot (or ?spot), never on a phone's settings page or the PC simulator.
 // A tap on the dark screen shows the time, dim, for a few seconds.
 // The night clock (public/night-clock.mjs) in the chosen style; its brightness is the chosen step, or with Auto the

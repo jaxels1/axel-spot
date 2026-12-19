@@ -11,10 +11,16 @@
 //   todo      a to-do or shopping list (lib/todo.mjs); a tap ticks a thing off, or back
 //   alarms    the alarms waiting: a tap on one changes its time and days (and Skip there passes over its next ringing),
 //             the switch turns it off for a while and back on, × removes it, + adds one (server.mjs /api/glance/alarm)
+//   town      home's town (lib/town.mjs): "Which town are you in?" with the eyes looking up at you, then the town
+//             found on a map with a pin, "Is Leeds, England your town?", and Yes and No to tap (or say)
+// Swiping, the eyes lead: they glance the way of the swipe, and alarms, lists and the calendar come in as one card
+// beside the eyes, which shrink to the left and watch it (a tap on the card opens the whole screen). Screens with
+// nothing to show are left out of the swipe (server.mjs /api/glance/ready); with no town set, the last one asks for it.
 
 import { locale } from './i18n.mjs';
 import { startSky } from './weather-sky.mjs';
 export const ORDER = ['weather', 'radar', 'calendar', 'alarms', 'todo', 'home'];
+const BRIEF = new Set(['calendar', 'alarms', 'todo']);
 // Back to the eyes after 30 seconds untouched (90 while an alarm is being changed). The motion: a slide follows the
 // finger and settles like a spring; opening and closing fade over the eyes.
 const IDLE_MS = 30_000, EDIT_IDLE_MS = 90_000, FRAME_MS = 650, SIZE = 480;
@@ -177,7 +183,54 @@ export function homeMarkup(h) {
   return `<div class="g-title">Home</div><div class="g-tiles">${tiles}</div>${h.more ? `<div class="g-more">and ${h.more} more in Home Assistant</div>` : ''}`;
 }
 
-export function createGlance({ element, fetchJson, post, onChange = () => {}, log = () => {} }) {
+// The cards beside the eyes: one thing, large, and a line or two under it.
+const card = (big, line = '', small = '') => `<button type="button" class="g-card"><span class="g-card-big">${big}</span>${line ? `<span class="g-card-line">${line}</span>` : ''}${small ? `<span class="g-card-small">${small}</span>` : ''}</button>`;
+function leftWords(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60_000)), h = Math.floor(minutes / 60), m = minutes % 60;
+  return h >= 24 ? `in ${Math.round(h / 24)} days` : h ? `in ${h} h${m ? ` ${m} min` : ''}` : `in ${m} min`;
+}
+/** The next alarm that will ring, as a card. */
+export function alarmsBrief(list, now = new Date()) {
+  const next = list.filter((a) => a.on !== false && Number.isFinite(a.due)).sort((a, b) => a.due - b.due)[0];
+  if (!next) return card('<span class="g-card-word">Alarms</span>', esc(list.length ? 'All turned off' : 'None set'));
+  const more = list.filter((a) => a.on !== false).length - 1;
+  return card(alarmTime(next.hour, next.minute), esc(`alarm, ${alarmDays(next, now).toLowerCase()}`), esc(leftWords(next.due - now.getTime()) + (more > 0 ? ` · ${more} more` : '')));
+}
+/** A list's first thing, large, and the next two under it. */
+export function todoBrief(t) {
+  const open = t.items.filter((item) => !item.done), name = t.list === 'shopping' ? 'shopping list' : t.list === 'to-do' ? 'to-do list' : t.list;
+  if (!open.length) return card('<span class="g-card-word">Lists</span>', esc(`nothing on the ${name}`));
+  const rest = open.slice(1, 3).map((item) => item.text).join(' · ') + (open.length > 3 ? ` · ${open.length - 3} more` : '');
+  return card(`<span class="g-card-word">${esc(open[0].text)}</span>`, esc(rest), esc(name));
+}
+/** What's next today or tomorrow, as a card. */
+export function calendarBrief(c, now = new Date()) {
+  const next = (c.events || []).find((event) => event.end > now.getTime());
+  if (!next) return card('<span class="g-card-word">Free</span>', 'nothing today or tomorrow');
+  const endOfToday = new Date(now); endOfToday.setHours(23, 59, 59, 999);
+  const day = next.start > endOfToday.getTime() ? 'tomorrow' : next.start <= now.getTime() ? 'now' : 'today';
+  const time = next.allDay ? '<span class="g-card-word">All day</span>' : (() => { const d = new Date(next.start); return alarmTime(d.getHours(), d.getMinutes()); })();
+  return card(time, esc(next.title), esc(day + (next.where ? ` · ${next.where}` : '')));
+}
+/** "Which town are you in?", under the eyes. */
+export function townAskMarkup() {
+  return '<div class="g-ask"><div class="g-ask-words">Which town are you in?</div><i class="g-ask-mic" aria-hidden="true"></i><div class="g-ask-hint">just say it</div>'
+    + '<button type="button" class="g-ask-later" data-town="cancel">Not now</button></div>';
+}
+/** The town found, on a dark map with a pin in the middle, and the question with Yes and No. */
+export function townMarkup(t) {
+  return `<div class="g-map g-town-map"><div class="g-base"></div></div><div class="g-pin" aria-hidden="true"><i></i></div>`
+    + `<div class="g-town"><div class="g-town-words">Is <b translate="no">${esc(t.label)}</b> your town?</div>`
+    + '<div class="g-town-buttons"><button type="button" data-town="no">No</button><button type="button" class="primary" data-town="yes">Yes</button></div></div>'
+    + '<div class="g-credit">© OpenStreetMap contributors</div>';
+}
+
+/**
+ * eyes(pose, look): where the eyes go while a screen is open: 'side' (small, to the left, beside a card), 'up' (above
+ * a question) or '' (back to the face); look { x, y } in face pixels is where they keep looking. flick(direction): a
+ * quick glance the way of a swipe. voice({ text, listen }): Axel says the words and then listens for the answer.
+ */
+export function createGlance({ element, fetchJson, post, onChange = () => {}, log = () => {}, eyes = () => {}, flick = () => {}, voice = () => {} }) {
   // page: the open screen's own layer inside the round; while one screen slides out and the next in, both are there.
   // fade: the round's fade-out on closing. It holds opacity 0 when done, and Chrome no longer lists a finished
   // animation in getAnimations(), so it is kept here and cancelled by hand, or the next screen opens invisible.
@@ -190,6 +243,25 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     return target.animate(frames, { duration: ms, easing: EASE, fill: hold ? 'forwards' : 'none' }).finished.catch(() => {});
   };
   const width = () => element.clientWidth || SIZE;
+  // The swipe screens with something on them, and the town question when there is no town (refreshed now and then).
+  let order = ORDER.slice(), orderAt = 0;
+  async function refreshOrder() {
+    orderAt = Date.now();
+    try {
+      const ready = await fetchJson('glance/ready');
+      if (!ready || ready.error) return;
+      order = ORDER.filter((which) => ready[which] !== false);
+      if (!ready.weather) order.push('town');
+    } catch {}
+  }
+  void refreshOrder();
+  /** The eyes for the page now open. */
+  function pose(target) {
+    if (!target) return eyes('', null);
+    if (target.dataset.brief === '1') return eyes('side', { x: 430, y: 240 });
+    if (target.dataset.kind === 'town' && target.dataset.ask === '1') return eyes('up', null);
+    eyes('', null);
+  }
   const touch = () => { clearTimeout(idle); idle = setTimeout(() => close(), editing ? EDIT_IDLE_MS : IDLE_MS); };
   /** Back to the eyes: the screen fades away over them (sliding off to the side after a swipe past the end). */
   function close(direction = 0, from = 0) {
@@ -197,6 +269,8 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     kind = ''; clearTimeout(idle); clearInterval(loop);
     const leaving = page, leavingSky = sky;
     page = null; sky = null; editing = null;
+    pose(null); element.classList.remove('see-eyes');
+    if (Date.now() - orderAt > 15_000) void refreshOrder();
     onChange(false);
     const done = () => { leavingSky?.stop(); leaving?.remove(); if (!kind) { element.hidden = true; element.replaceChildren(); } unfade(); };
     if (!leaving) return done();
@@ -239,6 +313,30 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     clearInterval(loop);
     loop = setInterval(() => { at = (at + 1) % layers.length; show(); }, FRAME_MS);
   }
+  /** The town on the map: tiles at zoom 10 around it, the town at the pin a little above the middle. */
+  function townMap(t, target) {
+    target.innerHTML = townMarkup(t);
+    const zoom = 10, at = tileOf(t.latitude, t.longitude, zoom), holder = target.querySelector('.g-base');
+    const left = SIZE / 2 - 256 - at.px, top = SIZE * 0.42 - 256 - at.py;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const image = new Image(256, 256), x = (at.x + dx + 2 ** zoom) % 2 ** zoom;
+      image.alt = ''; image.draggable = false; image.decoding = 'async';
+      image.style.left = `${Math.round(left + (dx + 1) * 256)}px`; image.style.top = `${Math.round(top + (dy + 1) * 256)}px`;
+      image.src = `/api/glance/tile/base/${zoom}/${x}/${at.y + dy}`;
+      holder.append(image);
+    }
+  }
+  /** A tap on Yes, No or Not now on the town screen. */
+  async function townAct(act) {
+    touch();
+    const done = await post('town', { action: act }).catch((error) => ({ error: error.message }));
+    if (done.error) { log(`Town · ${done.error}`); return; }
+    log(`Town · ${act}`);
+    if (done.show) return void open(done.show);
+    if (done.close) return close();
+    if (done.town) return void open('town', { town: done.town });
+    if (done.ask) { void open('town', { ask: true }); voice({ text: done.reply, listen: true }); }
+  }
   let list = '', view = 'day', alarmList = [], editing = null;
   const alarmsView = () => { if (page && kind === 'alarms') page.innerHTML = editing ? alarmEditMarkup(editing) : alarmsMarkup(alarmList); };
   async function alarmAct(button) {
@@ -265,6 +363,18 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
   const TITLES = { weather: 'Weather', radar: 'Rain map', calendar: 'Calendar', home: 'Home', todo: 'Lists', alarms: 'Alarms' };
   function render(which, data, target) {
     if (data.error) { target.innerHTML = `<div class="g-title">${esc(TITLES[which])}</div><div class="g-empty">${esc(data.error)}</div>`; return; }
+    if (which === 'town') {
+      target.dataset.ask = data.ask || !data.town ? '1' : '';
+      if (target.dataset.ask) target.innerHTML = townAskMarkup(); else townMap(data.town, target);
+      if (page === target) { pose(target); element.classList.toggle('see-eyes', Boolean(target.dataset.ask)); }
+      return;
+    }
+    if (target.dataset.brief === '1') {
+      target.innerHTML = which === 'alarms' ? alarmsBrief(data.alarms || []) : which === 'todo' ? todoBrief(data) : calendarBrief(data);
+      if (which === 'alarms') alarmList = data.alarms || [];
+      if (which === 'todo') list = data.list;
+      return;
+    }
     if (which === 'weather') {
       sky?.stop();
       target.innerHTML = weatherMarkup(data, '°', place && data.away ? data.place : '');
@@ -281,7 +391,8 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
    * the weather (blank: home).
    */
   async function open(which, options = {}) {
-    if (!ORDER.includes(which)) return;
+    if (!ORDER.includes(which) && which !== 'town') return;
+    if (Date.now() - orderAt > 60_000) void refreshOrder();
     if (which === 'todo') list = options.list ?? list;
     if (which === 'calendar') view = options.view || (kind === 'calendar' ? view : 'day');
     if (which === 'weather') place = String(options.place || '').slice(0, 100);
@@ -294,7 +405,11 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
     element.hidden = false; element.dataset.kind = which;
     const target = page = document.createElement('div');
     target.className = 'g-page'; target.dataset.kind = which;
+    // From a swipe, alarms, lists and the calendar come in as a card beside the eyes.
+    if (BRIEF.has(which) && options.brief) { target.dataset.brief = '1'; target.classList.add('brief'); }
     element.append(target);
+    element.classList.toggle('see-eyes', target.dataset.brief === '1');
+    pose(target);
     if (old) {
       old.style.pointerEvents = 'none';
       const gone = direction
@@ -310,6 +425,13 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
       void animate(target, direction
         ? [{ transform: `translateX(${direction * width() * 0.6}px)` }, { transform: 'translateX(0)' }]
         : [{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }], direction ? SLIDE_MS : OPEN_MS + 80);
+    }
+    if (which === 'town') {
+      render('town', { town: options.town, ask: options.ask }, target);
+      // Reached by swiping: Axel asks out loud and listens for the town.
+      if (!options.town && options.direction) void post('town/ask', {}).then((asked) => asked?.text && voice({ text: asked.text, listen: true })).catch(() => {});
+      log('Glance · town');
+      return;
     }
     const key = which === 'todo' ? `todo:${list}` : which === 'calendar' ? `calendar:${view}` : which === 'weather' ? `weather:${place.toLowerCase()}` : which;
     const cached = seen.get(key);
@@ -330,6 +452,11 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
   element.addEventListener('click', async (event) => {
     touch();
     if (performance.now() - swiped < 400) return;
+    const townButton = event.target.closest?.('[data-town]');
+    if (townButton) { event.stopPropagation(); townButton.disabled = true; await townAct(townButton.dataset.town); return; }
+    if (kind === 'town') { event.stopPropagation(); return; } // a question waits: only its buttons, a swipe or the time close it
+    // A tap on a card beside the eyes opens the whole screen.
+    if (page?.dataset.brief === '1') { event.stopPropagation(); void open(kind); return; }
     // A tap on the calendar's title moves through its views: today and tomorrow, the week, the month.
     if (kind === 'calendar' && event.target.closest?.('.g-title')) {
       event.stopPropagation();
@@ -389,11 +516,16 @@ export function createGlance({ element, fetchJson, post, onChange = () => {}, lo
   }
   element.addEventListener('pointerup', (event) => letGo(event, false));
   element.addEventListener('pointercancel', (event) => letGo(event, true));
-  function swipe(direction, from = 0) {
-    if (!kind) return void open(direction > 0 ? ORDER[0] : ORDER[ORDER.length - 1], { direction });
-    const i = ORDER.indexOf(kind) + direction;
-    if (i < 0 || i >= ORDER.length) return close(direction, from);
-    void open(ORDER[i], { direction, from });
+  async function swipe(direction, from = 0) {
+    flick(direction);
+    // From the face (or a screen opened by voice) the screens with something on them are read again first (a local
+    // answer, a few milliseconds).
+    if ((!kind || !order.includes(kind)) && Date.now() - orderAt > 3000) await Promise.race([refreshOrder(), new Promise((r) => setTimeout(r, 600))]);
+    if (!order.length) return close(direction, from);
+    if (!kind) { const first = direction > 0 ? order[0] : order[order.length - 1]; return void open(first, { direction, brief: true }); }
+    const i = order.indexOf(kind) + direction;
+    if (i < 0 || i >= order.length || order.indexOf(kind) < 0) return close(direction, from);
+    void open(order[i], { direction, from, brief: true });
   }
   return { open, close: () => close(), swipe, get kind() { return kind; }, get editing() { return Boolean(editing); } };
 }

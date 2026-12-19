@@ -585,9 +585,9 @@ html:not(.spot) .glance { inset: 9px; }
 .glance .g-del { border: 0; border-radius: 50%; background: #14232b; color: #b8ccd5; width: 40px; height: 40px; padding: 0; font: 22px var(--screen-font, system-ui), sans-serif; }
 .glance .g-switch { border: 0; background: none; padding: 8px 2px; }
 .glance .g-switch i { display: block; position: relative; width: 50px; height: 28px; border-radius: 14px; background: #ffd27a; transition: background .2s; }
-.glance .g-switch i::after { content: ''; position: absolute; top: 3px; left: 25px; width: 22px; height: 22px; border-radius: 50%; background: #16222a; transition: left .2s; }
+.glance .g-switch i::after { content: ''; position: absolute; top: 3px; left: 25px; width: 22px; height: 22px; border-radius: 50%; background: #16222a; transition: transform .2s; }
 .glance .g-switch[aria-checked="false"] i { background: #2a3a43; }
-.glance .g-switch[aria-checked="false"] i::after { left: 3px; background: #8fa9b5; }
+.glance .g-switch[aria-checked="false"] i::after { transform: translateX(-22px); background: #8fa9b5; }
 .glance .g-alarm.off .g-alarm-time { color: #5f7580; }
 .glance .g-alarm.off .g-alarm-time small { color: #4a5f69; }
 .glance .g-add { margin-top: 12px; width: 56px; height: 56px; border-radius: 50%; border: 0; background: #ffd27a; color: #16222a; font-size: 32px; line-height: 1; }
@@ -689,3 +689,46 @@ html:not(.spot) .call-screen { inset: 9px; }
 html:not(.spot) .dashboard { inset: 9px; }
 .dashboard iframe { position: absolute; inset: 36px 0 0; width: 100%; height: calc(100% - 36px); border: 0; background: #111; }
 .dashboard button { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); width: 46px; height: 30px; border: 0; border-radius: 15px; background: #26414b; color: #fff; font-size: 22px; line-height: 1; }
+
+/* The eyes lead the swipe screens (glance.mjs): beside a card they shrink to the left and watch it; over the town
+   question they rise and look at you. The round goes clear so they show through it. */
+.bezel[data-glance-eyes="side"] iframe { transform: translateX(-28%) scale(.5); }
+.bezel[data-glance-eyes="up"] iframe { transform: translateY(-25%) scale(.58); }
+.glance.see-eyes { background: transparent; }
+.glance .g-page.brief { align-items: flex-start; padding-left: 47%; box-sizing: border-box; }
+.glance .g-card { all: unset; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 214px; cursor: pointer; text-align: left;
+  transition: transform 100ms ease-out; }
+.glance .g-card:active { transform: scale(.97); }
+.glance .g-card-big { font-size: 76px; font-weight: 300; line-height: .95; color: #eafcff; letter-spacing: -.03em; font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 26px rgba(95, 225, 255, .45); }
+.glance .g-card-big small { font-size: 22px; margin-left: 4px; letter-spacing: 0; color: #9fdcef; }
+.glance .g-card-word { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 50px; line-height: 1.02;
+  letter-spacing: -.02em; overflow-wrap: anywhere; }
+.glance .g-card-line { font-size: 22px; line-height: 1.25; color: #9fdcef; }
+.glance .g-card-small { font-size: 17px; color: #5f8796; }
+/* The town: the question under the risen eyes, then the town on a dark map with a pin. */
+.glance .g-ask { display: flex; flex-direction: column; align-items: center; margin-top: 160px; text-align: center; }
+.glance .g-ask-words { font-size: 34px; line-height: 1.15; color: #eafcff; max-width: 340px; text-wrap: balance; text-shadow: 0 0 18px rgba(95, 225, 255, .35); }
+.glance .g-ask-mic { width: 16px; height: 16px; margin-top: 22px; border-radius: 50%; background: #5fe1ff; box-shadow: 0 0 16px #5fe1ff; animation: g-breathe 1.6s ease-in-out infinite; }
+@keyframes g-breathe { 50% { transform: scale(1.35); opacity: .6; } }
+.glance .g-ask-hint { margin-top: 12px; font-size: 17px; color: #5f8796; }
+.glance .g-ask-later { margin-top: 14px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: transparent; color: #7ea6b4;
+  font: 17px var(--screen-font, system-ui), sans-serif; }
+.glance .g-pin { position: absolute; left: 50%; top: 42%; width: 0; height: 0; animation: g-pin-drop .55s cubic-bezier(.3, 1.5, .5, 1) both; }
+.glance .g-pin i { position: absolute; left: -12px; top: -29px; width: 24px; height: 24px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  background: #5fe1ff; box-shadow: 0 0 20px rgba(95, 225, 255, .9); }
+.glance .g-pin i::after { content: ''; position: absolute; left: 8px; top: 8px; width: 8px; height: 8px; border-radius: 50%; background: #05202a; }
+.glance .g-pin::after { content: ''; position: absolute; left: -24px; top: -24px; width: 44px; height: 44px; border-radius: 50%; border: 2px solid #5fe1ff;
+  opacity: 0; animation: g-pin-ring 1.8s ease-out .55s infinite; }
+@keyframes g-pin-drop { from { transform: translateY(-46px); opacity: 0; } }
+@keyframes g-pin-ring { from { transform: scale(.3); opacity: .9; } to { transform: scale(2.3); opacity: 0; } }
+.glance .g-town { position: absolute; left: 0; right: 0; bottom: 0; height: 46%; display: flex; flex-direction: column; align-items: center; padding-top: 38px;
+  box-sizing: border-box; background: linear-gradient(to bottom, rgba(5, 8, 11, 0), rgba(5, 8, 11, .9) 28%, #05080b); }
+.glance .g-town-words { font-size: 26px; line-height: 1.25; color: #b9d3dc; text-align: center; max-width: 330px; text-wrap: balance; }
+.glance .g-town-words b { color: #eafcff; font-weight: 600; }
+.glance .g-town-buttons { display: flex; gap: 14px; margin-top: 16px; }
+.glance .g-town-buttons button { min-height: 52px; min-width: 104px; border: 0; border-radius: 999px; background: #14232b; color: #b8ccd5;
+  font: 20px var(--screen-font, system-ui), sans-serif; transition: transform 100ms ease-out; }
+.glance .g-town-buttons button:active { transform: scale(.96); }
+.glance .g-town-buttons .primary { background: #5fe1ff; color: #05202a; font-weight: 600; box-shadow: 0 0 18px rgba(95, 225, 255, .4); }
+.glance .g-page[data-kind="town"] .g-credit { bottom: auto; top: 30px; }

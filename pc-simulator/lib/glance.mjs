@@ -13,6 +13,7 @@ import { plain } from './quick.mjs';
 import { icalEvents } from './ical.mjs';
 import { languageCode } from './language.mjs';
 import { alertWords, weatherAlerts } from './weather-alerts.mjs';
+import { readAt } from './town.mjs';
 
 const TIMEOUT_MS = 8000;
 const json = async (url, init = {}) => {
@@ -64,7 +65,8 @@ const weatherCache = new Map(); // forecasts by place and units, for 10 minutes
 
 /** Where home is: { name, latitude, longitude, country } from the setting, else Home Assistant's location. */
 export async function homePlace(config, signal) {
-  const typed = String(config.weather?.place || '').trim();
+  const typed = String(config.weather?.place || '').trim(), at = readAt(config.weather?.at);
+  if (typed && at) return { name: typed.split(',')[0].trim(), latitude: at.latitude, longitude: at.longitude, country: at.country };
   if (typed) {
     const key = typed.toLowerCase();
     if (!places.has(key)) {

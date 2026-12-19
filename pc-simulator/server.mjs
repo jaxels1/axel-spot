@@ -40,6 +40,7 @@ import { createElsewhere, elsewhereCommand } from './lib/elsewhere.mjs';
 import { createPhotoStore, framePhotos, homeFolderList, homePhoto, homePhotoFolder, immichPhoto, photosCommand } from './lib/photos.mjs';
 import { applyTodo, homeTodo, homeTodoApply, homeTodoItems, tickTodo, todoCommand } from './lib/todo.mjs';
 import { listReply, routineCommand, sayStep, taughtReply, withRoutine } from './lib/routines.mjs';
+import { townCandidates, townCommand, townAt, townLabel } from './lib/town.mjs';
 import { calendarLine, calendarView, glanceCalendar, glanceCommand, weatherPlace, glanceHome, glanceRadar, glanceTile, glanceToggle, glanceWeather, weatherLine } from './lib/glance.mjs';
 import { createAirplay } from './lib/airplay.mjs';
 import { createMdns } from './lib/mdns.mjs';
@@ -310,6 +311,33 @@ async function todoScreen(config, name) {
   return { list: chosen, items, lists: kept.map((list) => list.name), shared: Boolean(entity) };
 }
 const photoStore = createPhotoStore(directory);
+// Home's town by voice (lib/town.mjs): askedAt, when "Which town are you in?" was asked; list, the towns of the name
+// said, with the one on the screen at i; at, when it was shown. One Spot, one question at a time.
+const town = { askedAt: 0, list: null, i: 0, at: 0 };
+const townShown = (p) => ({ name: p.name, label: townLabel(p), latitude: p.latitude, longitude: p.longitude });
+/** One step of setting the town: { say }, { yes }, { no } or { cancel }. Returns what to say and what to show. */
+async function townStep(step, signal) {
+  if (step.cancel) { town.list = null; town.askedAt = 0; return { reply: '[[nod]] Okay. Say "I live in" and your town whenever you like.', close: true }; }
+  if (step.yes) {
+    const p = town.list?.[town.i];
+    if (!p) return { reply: 'Which town? Say "I live in" and the town.' };
+    store.save({ weather: { place: townLabel(p), at: townAt(p) } });
+    town.list = null;
+    return { reply: `[[happy]] Got it: ${p.name} is home.`, show: 'weather', saved: townShown(p) };
+  }
+  if (step.no) {
+    if (town.list && town.i + 1 < town.list.length) {
+      town.i++; town.at = Date.now();
+      return { reply: `[[tilt]] ${townLabel(town.list[town.i])}, then?`, town: townShown(town.list[town.i]), listen: true };
+    }
+    town.list = null; town.askedAt = Date.now();
+    return { reply: '[[tilt]] Which town is it? Say it with the state or country.', ask: true, listen: true };
+  }
+  const list = await townCandidates(step.say, signal);
+  if (!list.length) { town.list = null; town.askedAt = Date.now(); return { reply: `[[sad]] I couldn't find ${step.say} on the map. Which town is it?`, ask: true, listen: true }; }
+  town.list = list; town.i = 0; town.at = Date.now(); town.askedAt = 0;
+  return { reply: `[[tilt]] Is ${townLabel(list[0])} your town?`, town: townShown(list[0]), listen: true };
+}
 let glanceNow = 'face';
 // One alarm changed from Home Assistant (MQTT or ESPHome): its time (keeping its days), on or off alone, or a new one.
 function alarmFromHome(kind, value) {
@@ -1094,6 +1122,20 @@ async function turn(session, input) {
         if (done.show) emit('glance', { kind: 'todo', list: done.show });
       } catch (error) { quick.reply = message(error); }
     }
+    if (quick.townAsk) {
+      town.askedAt = Date.now(); town.list = null;
+      quick.reply = '[[tilt]] Which town are you in?';
+      emit('glance', { kind: 'town', ask: true });
+      emit('listen-again', {});
+    }
+    if (quick.town) {
+      try {
+        const step = await townStep(quick.town, signal);
+        quick.reply = step.reply;
+        emit('glance', step.town ? { kind: 'town', town: step.town } : step.ask ? { kind: 'town', ask: true } : step.show ? { kind: step.show } : { kind: null });
+        if (step.listen) emit('listen-again', {});
+      } catch (error) { quick.reply = `[[sad]] I can't reach the map right now. ${message(error)}`; }
+    }
     if (quick.glance) {
       emit('glance', { kind: quick.glance, view: quick.view, ...(quick.place ? { place: quick.place } : {}) });
       try {
@@ -1173,6 +1215,10 @@ async function turn(session, input) {
       const pending = session.pendingPower && Date.now() - session.pendingPower.at < 30_000 ? session.pendingPower.action : null;
       session.pendingPower = null;
       const command = stripWake(text, config);
+      // Home's town (lib/town.mjs): "I live in …" at any time, or the answer just after "Which town are you in?", or a
+      // yes or no while a town waits on the screen.
+      const townSaid = townCommand(command, { asked: Date.now() - town.askedAt < 60_000, showing: Boolean(town.list) && Date.now() - town.at < 120_000 });
+      town.askedAt = 0;
       // While a recipe's steps are shown, "next", "go back" and "repeat" move through them (lib/steps.mjs).
       const stepsNow = session.steps && Date.now() - session.steps.at < 3 * 3600_000 ? session.steps : null;
       const moved = stepsCommand(command, stepsNow);
@@ -1187,7 +1233,7 @@ async function turn(session, input) {
       const dash = dashboardCommand(plain(command));
       const answerOn = elsewhereCommand(plain(command));
       const look = lookCommand(plain(command));
-      quick = (alarmStopped && { morning: 'alarm' }) || (routine && { routine }) || (todo && { todo }) || (photos && { photos }) || (look && { look }) || (calling && { calling }) || (dash && { dash }) || (answerOn && { answerOn }) || (moved && { steps: moved, reply: moved.reply }) || deviceCommand(command, { volume: volumeNow, pending }) || sleepTimerCommand(command) || quickCommand(command, store.alarms()) || sleepCommand(command, sleepUntil > Date.now() && !playingNow()?.playing) || musicCommand(command, playingNow(), askedSong);
+      quick = (alarmStopped && { morning: 'alarm' }) || (townSaid && { town: townSaid }) || (routine && { routine }) || (todo && { todo }) || (photos && { photos }) || (look && { look }) || (calling && { calling }) || (dash && { dash }) || (answerOn && { answerOn }) || (moved && { steps: moved, reply: moved.reply }) || deviceCommand(command, { volume: volumeNow, pending }) || sleepTimerCommand(command) || quickCommand(command, store.alarms()) || sleepCommand(command, sleepUntil > Date.now() && !playingNow()?.playing) || musicCommand(command, playingNow(), askedSong);
       // "Snooze" just after an alarm rang (the wake word stopped it): it rings again in 9 minutes, or as many as said.
       const snoozeFor = !quick && lastRang && Date.now() - lastRang.at < 20 * 60_000 ? readSnooze(plain(command)) : 0;
       if (snoozeFor) quick = { snooze: { label: lastRang.label, minutes: snoozeFor } };
@@ -1199,7 +1245,11 @@ async function turn(session, input) {
       // "Show the weather", "what's on my calendar", "show my lights": a glance screen (lib/glance.mjs), no model.
       // Weather and the rain map need a place (a town in Settings, or Home Assistant's home): without one the assistant
       // answers as before (it asks which city, or searches), rather than "set your town".
-      if (!quick) { const kind = glanceCommand(command); if (kind && (!['weather', 'radar'].includes(kind) || config.weather?.place || homeReady(config.home))) quick = { glance: kind, ...(kind === 'calendar' ? { view: calendarView(command) } : {}) }; }
+      if (!quick) {
+        const kind = glanceCommand(command);
+        if (kind && (!['weather', 'radar'].includes(kind) || config.weather?.place || homeReady(config.home))) quick = { glance: kind, ...(kind === 'calendar' ? { view: calendarView(command) } : {}) };
+        else if (kind) quick = { townAsk: true }; // no town yet: Axel asks for it, and shows it on a map to check
+      }
       if (!quick) { const town = weatherPlace(command); if (town) quick = { glance: 'weather', place: town }; }
       if (!quick && homeReady(config.home) && homeKind(command)) quick = await homeQuick(command);
       if (quick) { thinking.abort(); return true; }
@@ -1590,6 +1640,22 @@ async function api(request, response, url) {
     } catch (error) { return json(response, 400, { error: message(error), kept: photoStore.list().length }); }
   }
   // The alarms screen (public/glance.mjs): the alarms waiting, and changes made by touch.
+  // Which swipe screens have something to show (public/glance.mjs leaves the others out, and asks for the town).
+  if (action === 'GET /api/glance/ready') {
+    const config = store.config, home = homeReady(config.home), place = Boolean(String(config.weather?.place || '').trim()) || home;
+    return json(response, 200, { weather: place, radar: place, calendar: home || (config.calendars?.links || []).length > 0,
+      alarms: alarmScreen().length > 0, todo: home || (config.lists || []).some((list) => list.items.some((item) => !item.done)), home });
+  }
+  // The town screen (public/glance.mjs): asked from the swipe screens, and a tap on Yes or No under the map.
+  if (action === 'POST /api/town/ask') { town.askedAt = Date.now(); town.list = null; return json(response, 200, { text: 'Which town are you in?' }); }
+  if (action === 'POST /api/town') {
+    const input = await body(request), act = string(input.action, 10);
+    if (!['yes', 'no', 'cancel'].includes(act)) return json(response, 400, { error: 'action is yes, no or cancel.' });
+    try {
+      const step = await townStep({ [act]: true });
+      return json(response, 200, { ...step, reply: step.reply.replace(/\[\[[^\]]*\]\]\s*/g, '') });
+    } catch (error) { return json(response, 200, { error: message(error) }); }
+  }
   if (action === 'GET /api/glance/alarms') return json(response, 200, { alarms: alarmScreen() });
   if (action === 'POST /api/glance/alarm') {
     const input = await body(request), id = Number(input.id), what = string(input.action, 10);
